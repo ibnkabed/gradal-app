@@ -5,7 +5,7 @@
 <h1 align="center">Gradal — اختبارات تُكتب بالذكاء الاصطناعي وتُصحَّح بكاميرا الجوال</h1>
 
 <p align="center">
-<a href="https://github.com/ibnkabed/gradal/actions/workflows/build-ipa.yml"><img src="https://github.com/ibnkabed/gradal/actions/workflows/build-ipa.yml/badge.svg" alt="حالة البناء"></a>
+<a href="https://github.com/ibnkabed/gradal-app/actions/workflows/build-ipa.yml"><img src="https://github.com/ibnkabed/gradal-app/actions/workflows/build-ipa.yml/badge.svg" alt="حالة البناء"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/الترخيص-MIT-green.svg" alt="الترخيص MIT"></a>
 </p>
 
@@ -64,7 +64,7 @@
 
 التطبيق غير منشور في App Store بعد، فيُثبَّت من ملف IPA:
 
-1. نزّل `Gradal-unsigned.ipa` من صفحة **[الإصدارات](https://github.com/ibnkabed/gradal/releases)**.
+1. نزّل `Gradal-unsigned.ipa` من صفحة **[الإصدارات](https://github.com/ibnkabed/gradal-app/releases)**.
 2. ثبّته على الآيفون بأداة [Sideloadly](https://sideloadly.io/) وحساب Apple عادي.
 3. في الآيفون: الإعدادات ← عام ← VPN وإدارة الأجهزة، ثم وثّق حسابك.
 
@@ -129,3 +129,13 @@
 Copyright (c) 2026 IbnKabed
 
 </div>
+
+## خريطة الملفات
+
+- `ios/` — أساسي: كود تطبيق iPhone.
+- `shared/` — أساسي: كود وبيانات مشتركة بين المنصات.
+- `tools/` — أساسي: أدوات البناء والفحص؛ و`tools/test-sheets/` مؤقت خارج Git.
+- `docs/` و`reference/` — أساسي: الوثائق والمراجع.
+- `.github/` — أساسي: بناء IPA على GitHub Actions.
+- `backups/` — بيانات: النسخة الاحتياطية الواحدة يجددها حارس المشاريع، خارج Git.
+- `exports/` — مولَّد: مخرجات تصدير محلية، خارج Git ويجوز حذفها.
