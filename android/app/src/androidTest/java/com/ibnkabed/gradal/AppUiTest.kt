@@ -91,7 +91,9 @@ class AppUiTest {
     private fun tap(text: String, substring: Boolean = false) {
         val m = hasText(text, substring = substring) and hasClickAction()
         rule.waitUntil(15_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() }
-        rule.onAllNodes(m).onFirst().performScrollTo().performClick()
+        val node = rule.onAllNodes(m).onFirst()
+        runCatching { node.performScrollTo() }
+        node.performClick()
         rule.waitForIdle()
     }
 
@@ -168,7 +170,7 @@ class AppUiTest {
         tap("الاختبارات"); tap("اختبار بمفتاح جاهز")
         field("اسم الاختبار", "اختبار الرياضيات")
         tap("أول متوسط 2")
-        for (i in 0 until 5) rule.onNode(hasTestTag("key-$i-${Grading.letters[i % 4]}")).performScrollTo().performClick()
+        for (i in 0 until 5) rule.onNode(hasTestTag("key-$i-${Grading.letters[i % 4]}")).also { n -> runCatching { n.performScrollTo() } }.performClick()
         shot("05-manual-key")
         tap("احفظ")
         waitFor("امسح الأوراق"); shot("06-quiz-detail")
