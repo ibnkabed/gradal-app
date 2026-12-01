@@ -20,3 +20,6 @@ Thumbs.db
 # ملفات الحارس المحلية
 /.guardian-keep
 /.guardian-ignore
+
+# store materials, local only
+android/store/
