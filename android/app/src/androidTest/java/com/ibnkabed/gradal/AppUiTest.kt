@@ -90,6 +90,8 @@ class AppUiTest {
 
     private fun tap(text: String, substring: Boolean = false) {
         val m = hasText(text, substring = substring) and hasClickAction()
+        val seen = runCatching { rule.waitUntil(3_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() } }.isSuccess
+        if (!seen) runCatching { rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m) }
         rule.waitUntil(15_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() }
         val node = rule.onAllNodes(m).onFirst()
         runCatching { node.performScrollTo() }
