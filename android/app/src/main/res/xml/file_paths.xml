@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Papers, record sheets and backups, shared to any app the teacher picks. -->
+    <cache-path name="out" path="out/" />
+</paths>

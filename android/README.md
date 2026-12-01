@@ -1,0 +1,5 @@
+# Gradal for Android
+
+The Android version of Gradal, with the same parts, rules, prompts, providers and data as the iPhone app in [`../ios`](../ios): questions written from a book's pages by the teacher's own linked AI provider, the question paper and answer model, the answer sheets drawn from [`../shared/sheet-layouts.json`](../shared/sheet-layouts.json), grading with the camera (the sheet reader is a line-by-line port of `ios/Gradal/OMR/SheetReader.swift`), the Excel record sheet and the correction copies. Kotlin and Jetpack Compose, CameraX, PdfBox-Android, `minSdk 26`, `targetSdk 36`. The data folder and its backup zip have the same layout as the iPhone app's.
+
+Build a debug APK with `./gradlew assembleDebug` (JDK 17). The release APK is signed with the author's key, which is not in the repository. GitHub Actions builds it and runs its tests in an emulator on every push: the reader reads answer sheets the app draws, shaded and tilted like a photo, and the screens are walked through.
