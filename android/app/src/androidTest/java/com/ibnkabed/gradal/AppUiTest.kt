@@ -162,8 +162,8 @@ class AppUiTest {
     @Test fun test2_Screens() {
         waitFor("الاختبارات"); shot("01-quizzes-empty")
         tap("الطلاب"); shot("02-students-empty")
+        field("اسم الفصل (إن لم يكن في الملف)", "أول متوسط 2")
         tap("الصق الأسماء")
-        field("اسم الفصل", "أول متوسط 2")
         field("الأسماء", "عبدالله سعد الشمري\nمحمد فهد العنزي\nيوسف خالد الحربي\nعمر سلطان المطيري")
         shot("03-paste-names")
         tap("أضف")
