@@ -172,7 +172,12 @@ class AppUiTest {
         tap("الاختبارات"); tap("اختبار بمفتاح جاهز")
         field("اسم الاختبار", "اختبار الرياضيات")
         tap("أول متوسط 2")
-        for (i in 0 until 5) rule.onNode(hasTestTag("key-$i-${Grading.letters[i % 4]}")).also { n -> runCatching { n.performScrollTo() } }.performClick()
+        for (i in 0 until 5) {
+            val m = hasTestTag("key-$i-${Grading.letters[i % 4]}")
+            runCatching { rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m) }
+            rule.waitUntil(5_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNode(m).performClick()
+        }
         shot("05-manual-key")
         tap("احفظ")
         waitFor("امسح الأوراق"); shot("06-quiz-detail")
