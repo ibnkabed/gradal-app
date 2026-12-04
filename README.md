@@ -132,14 +132,3 @@
 Copyright (c) 2026 IbnKabed
 
 </div>
-
-## خريطة الملفات
-
-- `android/` — أساسي: تطبيق Android بـ Kotlin وCompose؛ و`android/build` و`android/app/build` مولَّد.
-- `ios/` — أساسي: كود تطبيق iPhone.
-- `shared/` — أساسي: كود وبيانات مشتركة بين المنصات.
-- `tools/` — أساسي: أدوات البناء والفحص؛ و`tools/test-sheets/` مؤقت خارج Git.
-- `docs/` و`reference/` — أساسي: الوثائق والمراجع.
-- `.github/` — أساسي: بناء IPA على GitHub Actions.
-- `backups/` — بيانات: النسخة الاحتياطية الواحدة يجددها حارس المشاريع، خارج Git.
-- `exports/` — مولَّد: مخرجات تصدير محلية، خارج Git ويجوز حذفها.
