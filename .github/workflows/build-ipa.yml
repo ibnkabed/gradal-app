@@ -1,5 +1,5 @@
 # Gradal iPhone app: checks the Swift sheet reader on synthetic photos, then builds an unsigned
-# IPA for Sideloadly. A pushed tag v* also attaches the IPA to a GitHub Release.
+# IPA, installed with Downloadal. A pushed tag v* also attaches the IPA to a GitHub Release.
 name: Build Gradal IPA
 
 on:
