@@ -17,9 +17,9 @@
 
 ## مقطع توضيحي
 
-[![شاهد المقطع التوضيحي لتطبيق Gradal](docs/video/demo.gif)](https://youtu.be/j_o0DEjSl-c)
+[![شاهد المقطع التوضيحي لتطبيق Gradal](docs/video/demo.gif)](https://youtu.be/a8DF5UMfLBE)
 
-**[شاهد المقطع كاملًا بالصوت على YouTube](https://youtu.be/j_o0DEjSl-c)**
+**[شاهد المقطع كاملًا على YouTube](https://youtu.be/a8DF5UMfLBE)**
 
 ## مزاياه
 
