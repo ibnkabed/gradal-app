@@ -67,7 +67,7 @@
 التطبيق غير منشور في App Store بعد، فيُثبَّت على الآيفون من كمبيوتر Windows:
 
 1. نزّل [Downloadal.exe](https://github.com/ibnkabed/gradal-app/releases/latest/download/Downloadal.exe)، وهو أداة مجانية **لتثبيت تطبيقات iOS من كمبيوتر Windows**. ويلزمه برنامج Apple Devices (أو iTunes) من متجر Microsoft. وإن حذّر Windows SmartScreen بأنه غير موقّع فاختر «مزيد من المعلومات» ثم «التشغيل على أي حال».
-2. صِل الآيفون بالكابل وافتح قفله، ثم افتح Downloadal واكتب بريد حساب Apple (يكفي الحساب المجاني)، واضغط «ثبّت» أمام Gradal. فينزّل Downloadal ملف `Gradal-unsigned.ipa` من آخر إصدار في هذا المستودع، ويتحقق من بصمته SHA-256، ويوقّعه بحسابك، ويثبّته.
+2. نزّل ملف [`Gradal-unsigned.ipa`](https://github.com/ibnkabed/gradal-app/releases/latest/download/Gradal-unsigned.ipa)، فيلتقطه Downloadal من مجلد التنزيلات وحده. ثم صِل الآيفون بالكابل وافتح قفله، واكتب في Downloadal بريد حساب Apple (يكفي الحساب المجاني)، واضغط «ثبّت» أمام Gradal. فيوقّعه Downloadal بحسابك ويثبّته.
 3. في الآيفون أول مرة: فعّل «وضع المطوّر» من الإعدادات ← الخصوصية والأمان، ثم وثّق حسابك من الإعدادات ← عام ← VPN وإدارة الأجهزة.
 
 بالحساب المجاني يعمل التطبيق المثبّت سبعة أيام، ويجدده Downloadal وحده كل 5 أيام (مدة تستطيع تغييرها من إعداداته) ما دام يعمل والآيفون على شبكة Wi-Fi نفسها (أو بالكابل)، وبياناتك لا تضيع. وكلمة المرور تذهب إلى Apple وحدها، ولا تُحفظ إلا في «مدير بيانات الاعتماد» في Windows إذا اخترت «احفظ». والشفرة المصدرية لـ Downloadal في [ibnkabed/locational-pro](https://github.com/ibnkabed/locational-pro) (`core/`, `downloadal/`).
