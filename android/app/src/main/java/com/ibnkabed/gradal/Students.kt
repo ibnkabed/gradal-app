@@ -78,6 +78,7 @@ fun StudentsScreen(app: AppState) {
                     Text(studentsWord(list.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Icon(if (open[cls.id] == true) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
                 }
+                TextButton({ app.open("priority/${cls.id}") }) { Icon(Icons.Filled.FormatListNumbered, null); Spacer(Modifier.width(6.dp)); Text("أولوية المتابعة") }
                 if (open[cls.id] == true) {
                     list.forEach { s -> Row { Text(s.gradalId, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(10.dp)); Text(s.name) } }
                     TextButton({ archiveId = cls.id }) { Text("انقل الفصل إلى الأرشيف", color = Red) }

@@ -276,6 +276,28 @@ class AppUiTest {
         assertTrue("الضوء والماء" in store.lessonHtml(lesson, store.quiz(quiz.id)!!, true))
         assertEquals("a lesson survives saving", lesson, Store(ctx).lessons.single())
         main { app.stack.clear() }
+
+        // a class of its own over five tests: one repeats a mistake, one falls, one misses tests, one has a single paper
+        main { store.pasteStudents("ريان طلال العمري\nسعود منصور الرشيدي\nحمد إبراهيم المالكي\nخالد وليد الجهني\nبدر صالح السبيعي", "أول متوسط 5") }
+        val group = store.activeClasses.first { it.name == "أول متوسط 5" }
+        val wrong = listOf(
+            listOf(emptySet(), emptySet(), setOf(0, 1, 2, 3), setOf(0, 1, 2, 3), setOf(0, 1, 2, 3)), listOf(emptySet(), setOf(4), setOf(4, 5), setOf(0, 4, 5), setOf(0, 4, 5, 6)),
+            listOf(emptySet(), emptySet(), null, null, emptySet()), List(5) { emptySet<Int>() }, listOf(null, null, null, null, emptySet<Int>()))
+        var last = ""
+        main { for (t in 0 until 5) {
+            val made = store.saveManualQuiz(null, "اختبار قصير ${t + 1}", "الرياضيات", "ar", listOf(group.id), List(10) { "A" }, listOf(QuizSection("جمع الكسور", 1, 4), QuizSection("مقارنة الكسور", 5, 10)))
+            last = made.id
+            store.studentsInClass(group.id).forEachIndexed { s, p -> wrong[s][t]?.let { w ->
+                store.addScan(SheetRead(emptyList(), Homography(DoubleArray(9)), made.code, 0, p.gradalId, (0 until 10).map { if (it in w) "B" else "A" }, emptyList()), null)
+            } }
+        } }
+        main { app.open("skills/$last") }
+        waitFor("متابعة فردية"); shot("20-skills-individual")
+        assertTrue("one student's mistakes are not the class's", rule.onAllNodes(hasText("ضعف عام: أعد شرحها للفصل كله")).fetchSemanticsNodes().isEmpty())
+        tap("أولوية المتابعة"); waitFor("ابدأ بهم"); waitFor("ضعيف في «جمع الكسور» في 3 اختبارات متتالية"); shot("21-priority")
+        assertEquals(listOf("ريان طلال العمري", "سعود منصور الرشيدي", "حمد إبراهيم المالكي"), store.priorities(group.id).ranked.map { it.name })
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("بيانات غير كافية")); shot("22-priority-end")
+        main { app.stack.clear() }
         main { app.open("quiz/${quiz.id}") }
         save("13-answer-key", render(AnswerSheetPDF.make(quiz, emptyList(), store.settings, store.layout!!, true, null)))
         main { app.stack.clear() }

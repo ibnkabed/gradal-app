@@ -362,8 +362,9 @@ struct Settings: Codable, Hashable {
     var teacher: String = ""
     var logoPNG: Data?
     var ministryLogo: Bool = true    // the Ministry of Education logo when no logo of the school's own is chosen
+    var classShare: Int = InterventionConfig.classShare    // percent of weak students that makes a skill the class's weakness
 
-    enum CodingKeys: String, CodingKey { case schoolLines, schoolName, teacher, logoPNG, ministryLogo }
+    enum CodingKeys: String, CodingKey { case schoolLines, schoolName, teacher, logoPNG, ministryLogo, classShare }
 
     init() {}
 
@@ -374,6 +375,7 @@ struct Settings: Codable, Hashable {
         teacher = try c.decodeIfPresent(String.self, forKey: .teacher) ?? ""
         logoPNG = try c.decodeIfPresent(Data.self, forKey: .logoPNG)
         ministryLogo = try c.decodeIfPresent(Bool.self, forKey: .ministryLogo) ?? true
+        classShare = try c.decodeIfPresent(Int.self, forKey: .classShare) ?? InterventionConfig.classShare
     }
 
     /// The logo printed in the header: the school's own, else the ministry's (bundled), else none.

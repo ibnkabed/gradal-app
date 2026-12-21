@@ -204,6 +204,20 @@ class Store(private val context: Context, val folder: File = File(context.filesD
     }
 
     fun skillItems(quiz: Quiz) = SkillRules.items(quiz, paper(quiz.paperId))
+    /** «أولوية المتابعة»: the class's active students over its scanned tests, oldest first. */
+    fun priorities(classId: String): PriorityReport {
+        val roster = studentsInClass(classId); val ids = roster.map { it.id }.toSet()
+        val tests = quizzes.filter { !it.deleted && classId in it.classIds }.sortedBy { it.date }.mapNotNull { quiz ->
+            val papers = skillPapers(quiz, classId).papers.filter { it.id in ids }
+            val percents = papers.mapNotNull { p -> val (e, n) = Grading.grade(quiz, p.answers); if (n > 0) p.id to Math.round(percentOf(e, n)).toInt() else null }.toMap()
+            if (percents.isEmpty()) null else ClassTest(skillItems(quiz), papers, percents)
+        }
+        return InterventionRules.report(roster.map { GroupStudent(it.id, it.name) }, tests)
+    }
+
+    /** Nothing printed depends on it, so the printouts are kept. */
+    fun setClassShare(percent: Int) { settings = settings.copy(classShare = percent); save() }
+
     fun lesson(id: String) = lessons.firstOrNull { it.id == id }
     fun saveLesson(lesson: Lesson) { val i = lessons.indexOfFirst { it.id == lesson.id }; if (i >= 0) lessons[i] = lesson else lessons += lesson; save() }
     fun lessonHtml(lesson: Lesson, quiz: Quiz, teacher: Boolean) = PaperHtml.lesson(lesson, quiz, settings, headerLogo, teacher)
@@ -283,7 +297,7 @@ class Store(private val context: Context, val folder: File = File(context.filesD
 
     // settings
 
-    fun updateSettings(s: Settings) { settings = s; clearAllPrints(); save() }
+    fun updateSettings(s: Settings) { settings = s.copy(classShare = settings.classShare); clearAllPrints(); save() }
 
     /** The logo printed in the header: the school's own, else the ministry's (bundled), else none. */
     val headerLogo: ByteArray? get() = settings.logoPNG?.takeIf { it.isNotEmpty() }

@@ -53,6 +53,7 @@ struct NextGroup: Identifiable, Hashable {
     let mistake: String               // "" for a skill's group
     let questions: Int                // the skill's questions, or the questions the mistake appeared in
     let students: [GroupStudent]
+    var classWide = false             // a skill to teach again to the whole class (InterventionRules.classWide)
     var early: Bool { mistake.isEmpty && questions < SkillRules.enoughQuestions }
 }
 
@@ -137,10 +138,11 @@ enum SkillRules {
 
     /// The groups of the next lesson: one for each skill with students below 60%, weakest skill first, then one for
     /// each mistake that the same students made in two questions or more, largest group first.
-    static func groups(_ items: [SkillItem], papers: [SkillPaper]) -> [NextGroup] {
+    static func groups(_ items: [SkillItem], papers: [SkillPaper], share: Int = InterventionConfig.classShare) -> [NextGroup] {
         let bySkill = results(items, papers: papers).filter { !$0.below.isEmpty }.map { r in
             NextGroup(id: "s:" + key(r.skill), skill: r.skill, mistake: "", questions: r.questions,
-                      students: r.below.map { GroupStudent(id: $0.id, name: $0.name) })
+                      students: r.below.map { GroupStudent(id: $0.id, name: $0.name) },
+                      classWide: InterventionRules.classWide(r, share: share))
         }
         var made: [String: [String: Set<Int>]] = [:]      // mistake -> paper -> the questions it was made in
         for p in papers {

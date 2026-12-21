@@ -18,7 +18,7 @@ struct NextLessonView: View {
     private func content(_ quiz: Quiz) -> some View {
         let papers = store.skillPapers(quiz, classId: classId).papers
         let items = store.skillItems(quiz)
-        let groups = SkillRules.groups(items, papers: papers)
+        let groups = SkillRules.groups(items, papers: papers, share: store.db.settings.classShare)
         let named = items.contains { !SkillRules.key($0.skill).isEmpty }
         return List {
             Section {
@@ -36,7 +36,8 @@ struct NextLessonView: View {
                     }
                 }
             }
-            section("حسب المهارة", groups.filter { $0.mistake.isEmpty }, quiz)
+            section("إعادة شرح للفصل كله", groups.filter(\.classWide), quiz)
+            section("متابعة فردية حسب المهارة", groups.filter { $0.mistake.isEmpty && !$0.classWide }, quiz)
             section("حسب الخطأ المتكرر", groups.filter { !$0.mistake.isEmpty }, quiz)
         }
         .navigationTitle("الحصة القادمة")

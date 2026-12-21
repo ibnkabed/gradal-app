@@ -54,9 +54,15 @@ struct SkillsView: View {
                     }
                     .pickerStyle(.segmented)
                 }
+                if !results.isEmpty && !byStudent {
+                    Picker("ضعف عام إذا ضعف", selection: Binding(get: { store.db.settings.classShare }, set: { store.setClassShare($0) })) {
+                        ForEach(InterventionConfig.classShares, id: \.self) { Text("\($0)٪ من الطلاب").tag($0) }
+                    }
+                }
             } footer: {
                 Text("من لم يُسلّم ورقة لا يدخل في النسب. والسؤال المتروك فارغًا لا يُعدّ صحيحًا، ويظهر عدده وحده."
-                     + (unnamed > 0 && !results.isEmpty ? " وخارج الحساب \(countWord(unnamed, questionsForms)) بلا مهارة." : ""))
+                     + (unnamed > 0 && !results.isEmpty ? " وخارج الحساب \(countWord(unnamed, questionsForms)) بلا مهارة." : "")
+                     + (results.isEmpty || byStudent ? "" : "\nويُحسب الطالب مرة واحدة في المهارة مهما تكرر خطؤه، ولا يكون الضعف عامًا بأقل من \(InterventionConfig.classMinStudents) طلاب."))
             }
             if results.isEmpty {
                 Section { SkillsEmpty(quiz: quiz, noPapers: data.papers.isEmpty) }
@@ -70,7 +76,8 @@ struct SkillsView: View {
                     }
                 }
             } else {
-                ForEach(results) { r in
+                ForEach(ordered(results)) { row in
+                    let r = row.result
                     Section {
                         line(r.skill, r.percent, "مبني على " + countWord(r.questions, questionsForms), blank: r.blank, early: r.early)
                         ForEach(r.below) { s in
@@ -82,9 +89,11 @@ struct SkillsView: View {
                                     .foregroundColor(.secondary)
                             }
                         }
+                    } header: {
+                        if !row.title.isEmpty { Text(row.title) }
                     } footer: {
                         Text(r.below.isEmpty ? "لا أحد دون \(SkillRules.passPercent)٪"
-                             : "دون \(SkillRules.passPercent)٪: " + countWord(r.below.count, studentsForms))
+                             : "دون \(SkillRules.passPercent)٪: " + countWord(r.below.count, studentsForms) + " من \(r.students.count)")
                     }
                 }
             }
@@ -95,11 +104,33 @@ struct SkillsView: View {
                     } label: {
                         Label("الحصة القادمة", systemImage: "person.3.sequence")
                     }
+                    if let id = classId.isEmpty ? (quiz.classIds.count == 1 ? quiz.classIds.first : nil) : classId {
+                        NavigationLink {
+                            PriorityView(classId: id)
+                        } label: {
+                            Label("أولوية المتابعة", systemImage: "list.number")
+                        }
+                    }
                 }
             }
         }
         .navigationTitle("المهارات التي تحتاج إلى تعزيز")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private struct Row: Identifiable {
+        let result: SkillResult
+        let title: String             // over the first skill of each part
+        var id: String { result.id }
+    }
+
+    /// The class's weaknesses, then the students' own, then the rest, each weakest first.
+    private func ordered(_ results: [SkillResult]) -> [Row] {
+        let share = store.db.settings.classShare
+        let wide = results.filter { InterventionRules.classWide($0, share: share) }
+        let own = results.filter { !$0.below.isEmpty && !InterventionRules.classWide($0, share: share) }
+        let parts = [("ضعف عام: أعد شرحها للفصل كله", wide), ("متابعة فردية", own), ("لا تحتاج إلى تعزيز", results.filter { $0.below.isEmpty })]
+        return parts.flatMap { title, list in list.enumerated().map { Row(result: $0.element, title: $0.offset == 0 ? title : "") } }
     }
 
     private struct Own {
@@ -131,6 +162,64 @@ struct SkillsView: View {
             .foregroundColor(.secondary)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// «أولوية المتابعة»: the students of a class who need the teacher first, and why (Exam/InterventionRules.swift).
+struct PriorityView: View {
+    let classId: String
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        let report = store.priorities(classId: classId)
+        List {
+            Section {
+                LabeledContent("الفصل", value: store.className(classId))
+                LabeledContent("الاختبارات المصححة", value: "\(report.tests)")
+            } footer: {
+                Text(report.enoughTests
+                     ? "الترتيب حساب ثابت في جوالك بلا ذكاء اصطناعي: تكرار ضعف المهارة نفسها، وانخفاض الدرجات، والمتوسط، والاختبارات التي لم يُسلّمها، وتذبذب الدرجات. ولكل سبب حد أعلى فلا يطغى على غيره."
+                     : "البيانات لا تكفي للترتيب بعد: يلزم اختباران مصححان على الأقل لهذا الفصل.")
+            }
+            if report.enoughTests {
+                if report.ranked.isEmpty {
+                    Section { Text("لا أحد تظهر عنده علامة تستدعي المتابعة.").foregroundColor(.secondary) }
+                } else {
+                    Section("ابدأ بهم") {
+                        ForEach(Array(report.ranked.enumerated()), id: \.element.id) { i, s in
+                            HStack(alignment: .top, spacing: 12) {
+                                Text("\(i + 1)").font(.headline.monospacedDigit()).foregroundColor(.accentColor)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(s.name).font(.headline)
+                                    ForEach(s.reasons, id: \.self) { Text("• " + $0).font(.callout).foregroundColor(.secondary) }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+                if !report.unranked.isEmpty {
+                    Section {
+                        ForEach(report.unranked) { s in
+                            LabeledContent(s.name, value: s.why)
+                        }
+                    } header: {
+                        Text("بيانات غير كافية")
+                    } footer: {
+                        Text("لا يُرتَّب الطالب بأقل من ورقتين.")
+                    }
+                }
+                if !report.steady.isEmpty {
+                    Section {
+                        DisclosureGroup("لا علامات مقلقة: \(countWord(report.steady.count, studentsForms))") {
+                            Text(report.steady.map(\.name).joined(separator: "، ")).font(.callout).foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("أولوية المتابعة")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

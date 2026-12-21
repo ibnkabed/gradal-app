@@ -69,6 +69,11 @@ struct StudentsView: View {
                                     .foregroundColor(.secondary)
                             }
                         }
+                        NavigationLink {
+                            PriorityView(classId: cls.id)
+                        } label: {
+                            Label("أولوية المتابعة", systemImage: "list.number")
+                        }
                     }
                 }
 

@@ -27,8 +27,8 @@ android {
         applicationId = "com.ibnkabed.gradal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.8"
+        versionCode = 3
+        versionName = "2.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

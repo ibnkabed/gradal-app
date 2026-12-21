@@ -506,6 +506,53 @@ func examSelfTest() -> [String] {
     let pupils = LessonRules.text(kept, language: "ar", teacher: false), full2 = LessonRules.text(kept, language: "ar", teacher: true)
     expect(!pupils.contains("✔") && !pupils.contains("الإجابة") && !pupils.contains("جمع المقامات") && !pupils.contains("ابدأ"), "students' copy \(pupils)")
     expect(full2.contains("✔") && full2.contains("الإجابة: ب") && full2.contains("جمع المقامات") && full2.contains("ابدأ"), "teacher's copy \(full2)")
+
+    // 12. the class's weakness or a student's own: each student counts once
+    let two = (0..<10).map { SkillItem(skill: $0 < 4 ? "جمع" : "مقارنة", key: "A") }
+    func sheet(_ id: String, _ wrong: Set<Int>) -> SkillPaper { SkillPaper(id: id, name: id, answers: (0..<10).map { wrong.contains($0) ? "B" : "A" }) }
+    // student 1 misses every question of «جمع»; students 5-8 are weak in «مقارنة»
+    let room = [sheet("1", [0, 1, 2, 3]), sheet("2", []), sheet("3", []), sheet("4", [])] + (5...8).map { sheet("\($0)", [4, 5, 6]) }
+    let wide = SkillRules.groups(two, papers: room)
+    expect(wide.first { $0.skill == "جمع" }.map { !$0.classWide && $0.students.map(\.id) == ["1"] } == true, "one student's mistakes are not the class's \(wide)")
+    expect(wide.first { $0.skill == "مقارنة" }.map { $0.classWide && $0.students.count == 4 } == true, "four of eight are the class's \(wide)")
+    expect(!SkillRules.groups(two, papers: room, share: 60).contains(where: \.classWide), "a higher threshold")
+    expect(!SkillRules.groups(two, papers: [sheet("1", [0, 1, 2]), sheet("2", [0, 1, 2])]).contains(where: \.classWide), "two students are never the class")
+
+    // 13. who comes first: five tests of eight students, nil = no paper
+    let wrong: [String: [Set<Int>?]] = [
+        "1": [[], [], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]],                  // the same mistake again and again
+        "2": [[], [], [], [], []],
+        "3": [[], [], nil, nil, []],                                              // missed two
+        "4": [nil, nil, nil, [], []],                                             // joined later: nothing missed
+        "5": [nil, nil, nil, nil, nil],
+        "6": [[], [4], [4, 5], [0, 4, 5], [0, 4, 5, 6]],                          // falls ten a test
+        "7": [[], [0, 1, 4, 5, 6, 7], [], [0, 1, 4, 5, 6, 7], []],                // up and down
+        "8": [[], nil, nil, nil, nil],
+    ]
+    let everyone = (1...8).map { GroupStudent(id: "\($0)", name: "\($0)") }
+    func test(_ t: Int) -> ClassTest {
+        let papers = everyone.compactMap { s in wrong[s.id]![t].map { sheet(s.id, $0) } }
+        return ClassTest(items: two, papers: papers, percents: Dictionary(uniqueKeysWithValues: papers.map { p in (p.id, 100 - 10 * p.answers.filter { $0 == "B" }.count) }))
+    }
+    let five = (0..<5).map(test)
+    let report = InterventionRules.report(everyone, tests: five)
+    expect(report.ranked.map(\.id) == ["1", "6", "7", "3"], "order \(report.ranked)")
+    expect(report.ranked.map { Int($0.score.rounded()) } == [50, 20, 10, 10], "scores \(report.ranked.map(\.score))")
+    expect(report.ranked.map(\.reasons) == [
+        ["ضعيف في «جمع» في 3 اختبارات متتالية", "درجاته تنخفض: من 100٪ إلى 60٪ في آخر 5 أوراق له"],
+        ["درجاته تنخفض: من 100٪ إلى 60٪ في آخر 5 أوراق له"],
+        ["درجاته متذبذبة: بين 40٪ و100٪ في آخر 5 أوراق له"],
+        ["لم يُسلّم اختبارين من آخر 5 اختبارات"]], "reasons \(report.ranked.map(\.reasons))")
+    expect(report.steady.map(\.id) == ["2", "4"], "steady \(report.steady)")
+    expect(report.unranked.map(\.id) == ["5", "8"] && report.unranked.map(\.why) == ["لا ورقة له في 5 اختبارات", "ورقة واحدة فقط"], "unranked \(report.unranked)")
+    expect(!SkillRules.groups(two, papers: five[4].papers).contains(where: \.classWide), "the repeated mistake stays one student's")
+    let one = InterventionRules.report(everyone, tests: [five[0]])
+    expect(!one.enoughTests && one.ranked.isEmpty && one.unranked.count == 8, "one test ranks nobody")
+    let low = ClassTest(items: two, papers: [sheet("1", [0, 1, 4, 5, 6, 7])], percents: ["1": 40])
+    let weak = InterventionRules.report([GroupStudent(id: "1", name: "1")], tests: Array(repeating: low, count: 9)).ranked.first
+    expect(weak?.score == 45 && weak?.reasons == ["ضعيف في «جمع» في 9 اختبارات متتالية", "متوسطه 40٪ في آخر 5 أوراق له"], "caps \(String(describing: weak))")
+    let single = ClassTest(items: [SkillItem(skill: "س", key: "A"), SkillItem(skill: "", key: "A")], papers: [SkillPaper(id: "1", name: "1", answers: ["B", "A"])], percents: ["1": 50])
+    expect(InterventionRules.longestRun("1", tests: [single, single]) == nil && InterventionRules.longestRun("1", tests: [single, single, single])?.count == 3, "a run on two questions says nothing")
     return failures
 }
 

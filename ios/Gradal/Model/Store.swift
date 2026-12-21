@@ -360,6 +360,29 @@ final class Store: ObservableObject {
 
     func skillItems(_ quiz: Quiz) -> [SkillItem] { SkillRules.items(quiz, paper: paper(quiz.paperId)) }
 
+    /// «أولوية المتابعة»: the class's active students over its scanned tests, oldest first.
+    func priorities(classId: String) -> PriorityReport {
+        let roster = students(inClass: classId)
+        let ids = Set(roster.map(\.id))
+        let quizzes = SkillRules.stable(db.quizzes.filter { !$0.deleted && $0.classIds.contains(classId) }) { $0.date < $1.date }
+        let tests = quizzes.compactMap { quiz -> ClassTest? in
+            let papers = skillPapers(quiz, classId: classId).papers.filter { ids.contains($0.id) }
+            var percents: [String: Int] = [:]
+            for p in papers {
+                let g = Grading.grade(quiz, answers: p.answers)
+                if g.possible > 0 { percents[p.id] = Int(percentOf(g.earned, g.possible).rounded()) }
+            }
+            return percents.isEmpty ? nil : ClassTest(items: skillItems(quiz), papers: papers, percents: percents)
+        }
+        return InterventionRules.report(roster.map { GroupStudent(id: $0.id, name: $0.name) }, tests: tests)
+    }
+
+    /// Nothing printed depends on it, so the printouts are kept.
+    func setClassShare(_ percent: Int) {
+        db.settings.classShare = percent
+        save()
+    }
+
     func lesson(_ id: String) -> Lesson? { db.lessons.first { $0.id == id } }
 
     func saveLesson(_ lesson: Lesson) {
@@ -542,7 +565,9 @@ final class Store: ObservableObject {
     // MARK: - Settings
 
     func updateSettings(_ settings: Settings) {
+        let share = db.settings.classShare      // set in the skills screen, not in the sheet header's form
         db.settings = settings
+        db.settings.classShare = share
         clearAllPrints()
         save()
     }

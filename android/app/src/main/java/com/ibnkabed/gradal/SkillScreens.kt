@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -62,6 +63,69 @@ private fun SkillLine(name: String, percent: Int, basis: String, blank: Int, ear
     }
 }
 
+@Composable
+private fun SharePicker(share: Int, onChange: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("ضعف عام إذا ضعف", Modifier.weight(1f))
+        Box {
+            TextButton({ open = true }) { Text("$share٪ من الطلاب"); Icon(Icons.Filled.ExpandMore, null) }
+            DropdownMenu(open, { open = false }) { InterventionConfig.CLASS_SHARES.forEach { n -> DropdownMenuItem({ Text("$n٪ من الطلاب") }, { open = false; onChange(n) }) } }
+        }
+    }
+}
+
+/** «أولوية المتابعة»: the students of a class who need the teacher first, and why (Intervention.kt). */
+@Composable
+fun PriorityScreen(app: AppState, classId: String) {
+    val store = app.store
+    val version = store.version
+    val report = remember(classId, version) { store.priorities(classId) }
+    var showSteady by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Bar("أولوية المتابعة", app::back)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Panel {
+                    Labeled("الفصل", store.className(classId))
+                    Labeled("الاختبارات المصححة", "${report.tests}")
+                    Footer(if (report.enoughTests) "الترتيب حساب ثابت في جوالك بلا ذكاء اصطناعي: تكرار ضعف المهارة نفسها، وانخفاض الدرجات، والمتوسط، والاختبارات التي لم يُسلّمها، وتذبذب الدرجات. ولكل سبب حد أعلى فلا يطغى على غيره."
+                        else "البيانات لا تكفي للترتيب بعد: يلزم اختباران مصححان على الأقل لهذا الفصل.")
+                }
+            }
+            if (!report.enoughTests) return@LazyColumn
+            if (report.ranked.isEmpty()) item { Panel { Footer("لا أحد تظهر عنده علامة تستدعي المتابعة.") } }
+            else {
+                item { Text("ابدأ بهم", fontWeight = FontWeight.SemiBold) }
+                itemsIndexed(report.ranked, key = { _, s -> s.id }) { i, s ->
+                    Panel {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("${i + 1}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(s.name, fontWeight = FontWeight.Bold)
+                                s.reasons.forEach { Text("• $it", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (report.unranked.isNotEmpty()) item {
+                Panel {
+                    Text("بيانات غير كافية", fontWeight = FontWeight.SemiBold)
+                    report.unranked.forEach { Labeled(it.name, it.why) }
+                    Footer("لا يُرتَّب الطالب بأقل من ورقتين.")
+                }
+            }
+            if (report.steady.isNotEmpty()) item {
+                Panel {
+                    TextButton({ showSteady = !showSteady }) { Text("لا علامات مقلقة: ${studentsWord(report.steady.size)}"); Icon(if (showSteady) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null) }
+                    if (showSteady) Footer(report.steady.joinToString("، ") { it.name })
+                }
+            }
+        }
+    }
+}
+
 /** Each skill over the scanned papers, by fixed code (Skills.kt). */
 @Composable
 fun SkillsScreen(app: AppState, quizId: String, classId: String) {
@@ -74,6 +138,12 @@ fun SkillsScreen(app: AppState, quizId: String, classId: String) {
     val unnamed = items.count { it.key.isNotEmpty() && SkillRules.key(it.skill).isEmpty() }
     var view by remember { mutableStateOf("skill") }
     var showMissing by remember { mutableStateOf(false) }
+    val share = store.settings.classShare
+    // the class's weaknesses, then the students' own, then the rest, each weakest first
+    val parts = listOf(
+        "ضعف عام: أعد شرحها للفصل كله" to results.filter { InterventionRules.classWide(it, share) },
+        "متابعة فردية" to results.filter { it.below.isNotEmpty() && !InterventionRules.classWide(it, share) },
+        "لا تحتاج إلى تعزيز" to results.filter { it.below.isEmpty() })
 
     Column(Modifier.fillMaxSize()) {
         Bar("المهارات التي تحتاج إلى تعزيز", app::back)
@@ -87,8 +157,10 @@ fun SkillsScreen(app: AppState, quizId: String, classId: String) {
                         if (showMissing) Footer(data.missing.joinToString("، "))
                     }
                     if (results.isNotEmpty()) Segmented(listOf("skill" to "حسب المهارة", "student" to "حسب الطالب"), view) { view = it }
+                    if (results.isNotEmpty() && view == "skill") SharePicker(share) { store.setClassShare(it) }
                     Footer("من لم يُسلّم ورقة لا يدخل في النسب. والسؤال المتروك فارغًا لا يُعدّ صحيحًا، ويظهر عدده وحده." +
-                        if (unnamed > 0 && results.isNotEmpty()) " وخارج الحساب ${questionsWord(unnamed)} بلا مهارة." else "")
+                        if (unnamed > 0 && results.isNotEmpty()) " وخارج الحساب ${questionsWord(unnamed)} بلا مهارة." else "" +
+                        if (results.isNotEmpty() && view == "skill") "\nويُحسب الطالب مرة واحدة في المهارة مهما تكرر خطؤه، ولا يكون الضعف عامًا بأقل من ${InterventionConfig.CLASS_MIN_STUDENTS} طلاب." else "")
                 }
             }
             if (results.isEmpty()) item { Panel { SkillsEmpty(quiz, data.papers.isEmpty()) } }
@@ -99,15 +171,22 @@ fun SkillsScreen(app: AppState, quizId: String, classId: String) {
                         SkillLine(r.skill, s.percent, "${s.right} من ${s.questions}", s.blank, r.early)
                     }
                 }
-            } else items(results, key = { it.skill }) { r ->
+            } else for ((title, list) in parts) {
+              if (list.isEmpty()) continue
+              item(key = title) { Text(title, fontWeight = FontWeight.SemiBold) }
+              items(list, key = { it.skill }) { r ->
                 Panel {
                     SkillLine(r.skill, r.percent, "مبني على " + questionsWord(r.questions), r.blank, r.early)
                     r.below.forEach { s -> Labeled(s.name, "${s.right} من ${s.questions}" + if (s.blank > 0) " · فارغ ${s.blank}" else "") }
-                    Footer(if (r.below.isEmpty()) "لا أحد دون ${SkillRules.PASS_PERCENT}٪" else "دون ${SkillRules.PASS_PERCENT}٪: " + studentsWord(r.below.size))
+                    Footer(if (r.below.isEmpty()) "لا أحد دون ${SkillRules.PASS_PERCENT}٪" else "دون ${SkillRules.PASS_PERCENT}٪: " + studentsWord(r.below.size) + " من ${r.students.size}")
                 }
+              }
             }
             if (results.isNotEmpty()) item {
                 Button({ app.open("next/$quizId/${classPart(classId)}") }, Modifier.fillMaxWidth()) { Icon(Icons.Filled.Groups, null); Spacer(Modifier.width(8.dp)); Text("الحصة القادمة") }
+                (classId.ifEmpty { quiz.classIds.singleOrNull() ?: "" }).let { id ->
+                    if (id.isNotEmpty()) OutlinedButton({ app.open("priority/$id") }, Modifier.fillMaxWidth()) { Icon(Icons.Filled.FormatListNumbered, null); Spacer(Modifier.width(8.dp)); Text("أولوية المتابعة") }
+                }
             }
         }
     }
@@ -121,7 +200,7 @@ fun NextLessonScreen(app: AppState, quizId: String, classId: String) {
     val quiz = store.quiz(quizId) ?: run { Column { Bar("", app::back); Footer("حُذف هذا الاختبار.") }; return }
     val papers = store.skillPapers(quiz, classId).papers
     val items = store.skillItems(quiz)
-    val groups = SkillRules.groups(items, papers)
+    val groups = SkillRules.groups(items, papers, store.settings.classShare)
     val named = items.any { SkillRules.key(it.skill).isNotEmpty() }
 
     Column(Modifier.fillMaxSize()) {
@@ -133,7 +212,8 @@ fun NextLessonScreen(app: AppState, quizId: String, classId: String) {
                     if (app.ai.linked.isEmpty()) "\nولكتابة نشاط المجموعة اربط مزوّد ذكاء اصطناعي من «الإعدادات»." else "")
             }
             if (groups.isEmpty()) item { Panel { if (papers.isEmpty() || !named) SkillsEmpty(quiz, papers.isEmpty()) else Footer("لا مجموعات تحتاج إلى تعزيز.") } }
-            for ((title, part) in listOf("حسب المهارة" to groups.filter { it.mistake.isEmpty() }, "حسب الخطأ المتكرر" to groups.filter { it.mistake.isNotEmpty() })) {
+            for ((title, part) in listOf("إعادة شرح للفصل كله" to groups.filter { it.classWide },
+                "متابعة فردية حسب المهارة" to groups.filter { it.mistake.isEmpty() && !it.classWide }, "حسب الخطأ المتكرر" to groups.filter { it.mistake.isNotEmpty() })) {
                 if (part.isEmpty()) continue
                 item(key = title) { Text(title, fontWeight = FontWeight.SemiBold) }
                 items(part, key = { it.id }) { g ->

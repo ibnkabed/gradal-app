@@ -2,7 +2,7 @@ import Foundation
 
 /// Screenshot mode for the README (2026-11-02): `-demo <screen>` opens the app on sample classes, tests and
 /// graded papers in a folder of its own, never the teacher's. Screens: quizzes, detail, students, settings, about (settings scrolled to «عن التطبيق»),
-/// skills, next, lesson, draft (a test written in Gradal, with its skills and mistakes).
+/// priority (a class over five tests), skills, next, lesson, draft (a test written in Gradal, with its skills and mistakes).
 /// The CI job `screenshots.yml` launches each one in the simulator and saves the screen.
 enum Demo {
     static let screen: String? = {
@@ -30,6 +30,7 @@ enum Demo {
         case "next": return .nextLesson(id)
         case "lesson": return .lesson(id)
         case "draft": return .draft(id)
+        case "priority": return .priority(id)
         default: return .quiz(id)
         }
     }
@@ -53,6 +54,7 @@ enum Demo {
         _ = try? store.pasteStudents(names2.joined(separator: "\n"), className: "٣/٢")
         let classIds = store.db.classes.map(\.id)
         if ["skills", "next", "lesson", "draft"].contains(screen) { return seedSkills(store, classIds: classIds) }
+        if screen == "priority" { return seedPriority(store, classId: classIds[0]) }
         let letters = ["A", "B", "C", "D"]
         let key = (0..<20).map { letters[($0 * 7 + 3) % 4] }
         guard let quiz = try? store.saveManualQuiz(id: nil, name: "اختبار الفترة الأولى", subject: "الرياضيات",
@@ -67,6 +69,28 @@ enum Demo {
             store.addDemoScan(quizId: quiz.id, studentId: student.id, answers: answers)
         }
         openQuiz = screen == "detail" ? quiz.id : nil
+    }
+
+    /// Five ready-key tests of one class: a repeated weakness, a fall, missed tests, unsteady grades, and a new student.
+    @MainActor
+    private static func seedPriority(_ store: Store, classId: String) {
+        let skills = [QuizSection(name: "جمع الكسور", from: 1, to: 4), QuizSection(name: "مقارنة الكسور", from: 5, to: 10)]
+        let wrong: [Int: [Set<Int>?]] = [
+            1: [[], [], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]],
+            3: [[], [4], [4, 5], [0, 4, 5], [0, 4, 5, 6]],
+            4: [[], [1], nil, nil, [5]],
+            6: [[], [0, 1, 4, 5, 6, 7], [], [0, 1, 4, 5, 6, 7], []],
+            8: [nil, nil, nil, nil, [2]],
+        ]
+        for t in 0..<5 {
+            guard let quiz = try? store.saveManualQuiz(id: nil, name: "اختبار قصير \(t + 1)", subject: "الرياضيات", language: "ar",
+                                                       classIds: [classId], key: Array(repeating: "A", count: 10), skills: skills) else { return }
+            for (n, student) in store.students(inClass: classId).enumerated() {
+                guard let missed = (wrong[n] ?? Array(repeating: [n % 10], count: 5))[t] else { continue }
+                store.addDemoScan(quizId: quiz.id, studentId: student.id, answers: (0..<10).map { missed.contains($0) ? "B" : "A" })
+            }
+        }
+        openQuiz = classId
     }
 
     /// A test as the question writer leaves it, papers that repeat two mistakes, and one group's saved lesson.

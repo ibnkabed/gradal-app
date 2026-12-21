@@ -101,7 +101,7 @@ fun Root(app: AppState) {
     }
 }
 
-/** Screens above the tabs, by route: "quiz/<id>", "draft/<id>", "new", "manual", "manual/<id>", "scan", "review/<scanId>/<quizId>", "analysis/<id>", "skills/<id>/<class>", "next/<id>/<class>", "lesson/<id>/<class>/<group>". */
+/** Screens above the tabs, by route: "quiz/<id>", "draft/<id>", "new", "manual", "manual/<id>", "scan", "review/<scanId>/<quizId>", "analysis/<id>", "skills/<id>/<class>", "priority/<class>", "next/<id>/<class>", "lesson/<id>/<class>/<group>". */
 @Composable
 fun Route(app: AppState, route: String) {
     val parts = route.split("/")
@@ -109,6 +109,7 @@ fun Route(app: AppState, route: String) {
         "quiz" -> QuizDetailScreen(app, parts[1])
         "analysis" -> AnalysisScreen(app, parts[1])
         "skills" -> SkillsScreen(app, parts[1], classOf(parts.getOrNull(2)))
+        "priority" -> PriorityScreen(app, parts[1])
         "next" -> NextLessonScreen(app, parts[1], classOf(parts.getOrNull(2)))
         "lesson" -> LessonScreen(app, parts[1], classOf(parts[2]), parts[3])
         "draft" -> PaperReviewScreen(app, parts[1])

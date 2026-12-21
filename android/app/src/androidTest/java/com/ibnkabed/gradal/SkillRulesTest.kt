@@ -10,7 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.random.Random
 
-/** The skills', mistakes' and next lesson's rules, on the same cases as ios/OMRCheck/main.swift (`--exam-selftest`, 7-11). */
+/** The skills', mistakes' and next lesson's rules, on the same cases as ios/OMRCheck/main.swift (`--exam-selftest`, 7-13). */
 @RunWith(AndroidJUnit4::class)
 class SkillRulesTest {
     private val base = """{"type":"mcq","text":"ما عاصمة المملكة العربية السعودية؟","options":["الرياض","جدة","مكة المكرمة","الدمام"],"answer":0"""
@@ -70,6 +70,59 @@ class SkillRulesTest {
         assertTrue(groups[2].students.map { it.id } == listOf("1") && groups[2].questions == 2 && groups[2].skill == "جمع الكسور")
         assertEquals(listOf("4"), groups[3].students.map { it.id })
         assertNull(SkillRules.reason(items[3], "D")); assertEquals("عكس", SkillRules.reason(items[3], "C"))
+    }
+
+    private val two = (0 until 10).map { SkillItem(if (it < 4) "جمع" else "مقارنة", "A") }
+    private fun sheet(id: String, wrong: Set<Int>) = SkillPaper(id, id, (0 until 10).map { if (it in wrong) "B" else "A" })
+
+    /** The class's weakness or a student's own: each student counts once (OMRCheck 12). */
+    @Test fun classWeakness() {
+        val room = listOf(sheet("1", setOf(0, 1, 2, 3)), sheet("2", emptySet()), sheet("3", emptySet()), sheet("4", emptySet())) + (5..8).map { sheet("$it", setOf(4, 5, 6)) }
+        val groups = SkillRules.groups(two, room)
+        groups.first { it.skill == "جمع" }.let { assertTrue(!it.classWide && it.students.map { s -> s.id } == listOf("1")) }
+        groups.first { it.skill == "مقارنة" }.let { assertTrue(it.classWide && it.students.size == 4) }
+        assertTrue(SkillRules.groups(two, room, 60).none { it.classWide })
+        assertTrue(SkillRules.groups(two, listOf(sheet("1", setOf(0, 1, 2)), sheet("2", setOf(0, 1, 2)))).none { it.classWide })
+        assertEquals(InterventionConfig.CLASS_SHARE, Settings.from(JSONObject("{}")).classShare)
+        assertEquals(60, Settings.from(Settings(classShare = 60).json()).classShare)
+    }
+
+    /** Who comes first: five tests of eight students, null = no paper (OMRCheck 13). */
+    @Test fun priorities() {
+        val all = emptySet<Int>()
+        val wrong: Map<String, List<Set<Int>?>> = mapOf(
+            "1" to listOf(all, all, setOf(0, 1, 2, 3), setOf(0, 1, 2, 3), setOf(0, 1, 2, 3)),       // the same mistake again and again
+            "2" to listOf(all, all, all, all, all),
+            "3" to listOf(all, all, null, null, all),                                               // missed two
+            "4" to listOf(null, null, null, all, all),                                              // joined later: nothing missed
+            "5" to listOf(null, null, null, null, null),
+            "6" to listOf(all, setOf(4), setOf(4, 5), setOf(0, 4, 5), setOf(0, 4, 5, 6)),           // falls ten a test
+            "7" to listOf(all, setOf(0, 1, 4, 5, 6, 7), all, setOf(0, 1, 4, 5, 6, 7), all),         // up and down
+            "8" to listOf(all, null, null, null, null))
+        val everyone = (1..8).map { GroupStudent("$it", "$it") }
+        val five = (0 until 5).map { t ->
+            val papers = everyone.mapNotNull { s -> wrong[s.id]!![t]?.let { sheet(s.id, it) } }
+            ClassTest(two, papers, papers.associate { p -> p.id to 100 - 10 * p.answers.count { it == "B" } })
+        }
+        val report = InterventionRules.report(everyone, five)
+        assertEquals(listOf("1", "6", "7", "3"), report.ranked.map { it.id })
+        assertEquals(listOf(50, 20, 10, 10), report.ranked.map { Math.round(it.score).toInt() })
+        assertEquals(listOf(
+            listOf("ضعيف في «جمع» في 3 اختبارات متتالية", "درجاته تنخفض: من 100٪ إلى 60٪ في آخر 5 أوراق له"),
+            listOf("درجاته تنخفض: من 100٪ إلى 60٪ في آخر 5 أوراق له"),
+            listOf("درجاته متذبذبة: بين 40٪ و100٪ في آخر 5 أوراق له"),
+            listOf("لم يُسلّم اختبارين من آخر 5 اختبارات")), report.ranked.map { it.reasons })
+        assertEquals(listOf("2", "4"), report.steady.map { it.id })
+        assertEquals(listOf("5" to "لا ورقة له في 5 اختبارات", "8" to "ورقة واحدة فقط"), report.unranked.map { it.id to it.why })
+        assertTrue(SkillRules.groups(two, five[4].papers).none { it.classWide })
+        InterventionRules.report(everyone, five.take(1)).let { assertTrue(!it.enoughTests && it.ranked.isEmpty() && it.unranked.size == 8) }
+        val low = ClassTest(two, listOf(sheet("1", setOf(0, 1, 4, 5, 6, 7))), mapOf("1" to 40))
+        val weak = InterventionRules.report(listOf(GroupStudent("1", "1")), List(9) { low }).ranked.single()
+        assertEquals(45.0, weak.score, 0.001)
+        assertEquals(listOf("ضعيف في «جمع» في 9 اختبارات متتالية", "متوسطه 40٪ في آخر 5 أوراق له"), weak.reasons)
+        val single = ClassTest(listOf(SkillItem("س", "A"), SkillItem("", "A")), listOf(SkillPaper("1", "1", listOf("B", "A"))), mapOf("1" to 50))
+        assertNull(InterventionRules.longestRun("1", listOf(single, single)))
+        assertEquals(3, InterventionRules.longestRun("1", listOf(single, single, single))?.second)
     }
 
     @Test fun ranges() {

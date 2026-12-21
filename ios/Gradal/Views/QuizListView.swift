@@ -16,7 +16,8 @@ struct QuizListView: View {
     enum Route: Hashable {
         case quiz(String)
         case draft(String)
-        case skills(String)       // skills, nextLesson and lesson: opened directly in screenshot mode only
+        case priority(String)     // a class; priority, skills, nextLesson and lesson: opened directly in screenshot mode only
+        case skills(String)
         case nextLesson(String)
         case lesson(String)
     }
@@ -99,6 +100,8 @@ struct QuizListView: View {
                 switch route {
                 case .quiz(let id):
                     QuizDetailView(quizId: id, path: $path)
+                case .priority(let id):
+                    PriorityView(classId: id)
                 case .skills(let id):
                     SkillsView(quizId: id)
                 case .nextLesson(let id):

@@ -26,7 +26,9 @@ data class SkillResult(val skill: String, val questions: Int, val students: List
 data class GroupStudent(val id: String, val name: String)
 
 /** Students to work with next lesson: weak in a skill ("s:<skill>"), or repeating one mistake ("m:<mistake>"). */
-data class NextGroup(val id: String, val skill: String, val mistake: String, val questions: Int, val students: List<GroupStudent>) {
+data class NextGroup(val id: String, val skill: String, val mistake: String, val questions: Int, val students: List<GroupStudent>,
+    /** A skill to teach again to the whole class (InterventionRules.classWide). */
+    val classWide: Boolean = false) {
     val early get() = mistake.isEmpty() && questions < SkillRules.ENOUGH_QUESTIONS
 }
 
@@ -84,9 +86,9 @@ object SkillRules {
      * The groups of the next lesson: one for each skill with students below 60%, weakest skill first, then one for each
      * mistake that the same students made in two questions or more, largest group first.
      */
-    fun groups(items: List<SkillItem>, papers: List<SkillPaper>): List<NextGroup> {
+    fun groups(items: List<SkillItem>, papers: List<SkillPaper>, share: Int = InterventionConfig.CLASS_SHARE): List<NextGroup> {
         val bySkill = results(items, papers).filter { it.below.isNotEmpty() }.map { r ->
-            NextGroup("s:" + key(r.skill), r.skill, "", r.questions, r.below.map { GroupStudent(it.id, it.name) })
+            NextGroup("s:" + key(r.skill), r.skill, "", r.questions, r.below.map { GroupStudent(it.id, it.name) }, InterventionRules.classWide(r, share))
         }
         val made = HashMap<String, HashMap<String, MutableSet<Int>>>()      // mistake -> paper -> the questions it was made in
         for (p in papers) items.forEachIndexed { i, item ->

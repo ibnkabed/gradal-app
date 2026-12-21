@@ -221,9 +221,10 @@ data class Book(val id: String, val name: String, val pages: Int, val size: Int,
 data class Settings(
     val schoolLines: List<String> = listOf("المملكة العربية السعودية", "وزارة التعليم", "", ""), val schoolName: String = "",
     val teacher: String = "", val logoPNG: ByteArray? = null, val ministryLogo: Boolean = true,
+    val classShare: Int = InterventionConfig.CLASS_SHARE,    // percent of weak students that makes a skill the class's weakness
 ) {
     val lines get() = schoolLines.map { it.trim() }.filter { it.isNotEmpty() }
-    fun json() = JSONObject().put("schoolLines", JSONArray(schoolLines)).put("schoolName", schoolName).put("teacher", teacher).put("ministryLogo", ministryLogo)
+    fun json() = JSONObject().put("schoolLines", JSONArray(schoolLines)).put("schoolName", schoolName).put("teacher", teacher).put("ministryLogo", ministryLogo).put("classShare", classShare)
         .apply { logoPNG?.let { put("logoPNG", Base64.encodeToString(it, Base64.NO_WRAP)) } }
     override fun equals(other: Any?) = other is Settings && json().toString() == other.json().toString()
     override fun hashCode() = json().toString().hashCode()
@@ -231,7 +232,7 @@ data class Settings(
         fun from(o: JSONObject?): Settings {
             if (o == null) return Settings()
             return Settings(if (o.has("schoolLines")) o.strings("schoolLines") else Settings().schoolLines, o.optString("schoolName"), o.optString("teacher"),
-                o.str("logoPNG")?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }, o.optBoolean("ministryLogo", true))
+                o.str("logoPNG")?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }, o.optBoolean("ministryLogo", true), o.optInt("classShare", InterventionConfig.CLASS_SHARE))
         }
     }
 }

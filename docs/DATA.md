@@ -60,6 +60,13 @@ with no paper is left out. Names are compared without diacritics, hamza forms or
 `ios/Gradal/Exam/SkillRules.swift` and `LessonRules.swift`, and `android/.../Skills.kt`. The writer asks for at most
 twelve questions a call, so a reply stays under the output limit of free models.
 
+**Class weakness and priorities.** Nothing is stored but `settings.classShare` (percent, optional, 40). A skill is the
+class's weakness when at least three students, and that percent of the scanned papers, are below 60% in it; each student
+counts once. «أولوية المتابعة» ranks a class's active students over its scanned tests by five capped signals (the same
+skill weak in tests in a row, falling, low average, missed tests, unsteady); a student with fewer than two papers is listed
+apart, not ranked. All limits and weights are in `InterventionConfig` (`ios/Gradal/Exam/InterventionRules.swift`, and
+`android/.../Intervention.kt`).
+
 **Grading.** For question i: key[i] == "" → not counted; else possible += points[i]; earned += points[i] when the
 answer is exactly one letter and it is in key[i]. The newest scan per student counts.
 
