@@ -168,7 +168,7 @@ fun LessonScreen(app: AppState, quizId: String, classId: String, groupKey: Strin
         ?: run { Column { Bar("", app::back); Footer("لم تعد هذه المجموعة تحتاج إلى تعزيز.") }; return }
     val id = Lesson.id(quizId, classId, groupKey)
     val writing = id in app.writingLessons
-    var lesson by remember(id, writing) { mutableStateOf(store.lesson(id)) }
+    var lesson by remember(id, store.lesson(id)?.createdAt) { mutableStateOf(store.lesson(id)) }    // a new writing replaces what is shown, an edit does not
     var copy by remember { mutableStateOf("students") }
     var problem by remember { mutableStateOf<String?>(null) }
     var showNames by remember { mutableStateOf(false) }

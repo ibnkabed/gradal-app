@@ -136,7 +136,7 @@ struct LessonView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $shared) { ShareSheet(items: [$0.url]) }
         .onAppear { if lesson == nil { lesson = store.lesson(id) } }
-        .onChange(of: writing) { _, now in if !now { lesson = store.lesson(id) } }
+        .onChange(of: store.lesson(id)?.createdAt) { _, _ in lesson = store.lesson(id) }
         .onDisappear(perform: keep)
         .onChange(of: phase) { _, now in if now != .active { keep() } }
     }

@@ -209,7 +209,7 @@ class AppUiTest {
             val review = ReviewImage.warp(GrayJpeg.gray(photo), read.homography, 210.0, 297.0)
             main { assertNotNull(store.addScan(read, GrayJpeg.encode(review))) }
         }
-        waitFor("سلمان"); rule.onNode(hasScrollAction()).performScrollToNode(hasText("النتائج")); shot("07-results")
+        rule.waitForIdle(); rule.onNode(hasScrollAction()).performScrollToNode(hasText("سلمان", substring = true)); shot("07-results")
         tap("تحليل الأسئلة"); shot("08-analysis"); main { app.back() }
         tap("سلمان", substring = true); waitFor("الإجابات"); shot("09-graded-paper"); main { app.back() }
 
