@@ -130,10 +130,12 @@ struct Quiz: Codable, Identifiable, Hashable {
     var sections: [QuizSection]
     var header: QuizHeader
     var paperId: String?          // the questions written in Gradal, if any
+    var skills: [QuizSection] = []   // a ready-key quiz: the skill of each range of questions (never printed)
     var deleted: Bool = false
 
     enum CodingKeys: String, CodingKey {
-        case id, code, name, date, classIds, language, questionCount, sheet, key, points, sections, header, paperId, deleted
+        case id, code, name, date, classIds, language, questionCount, sheet, key, points, sections, header, paperId,
+             skills, deleted
     }
 
     init(id: String = UUID().uuidString.lowercased(), code: Int, name: String, date: String, classIds: [String],
@@ -167,6 +169,7 @@ struct Quiz: Codable, Identifiable, Hashable {
         sections = try c.decodeIfPresent([QuizSection].self, forKey: .sections) ?? []
         header = try c.decodeIfPresent(QuizHeader.self, forKey: .header) ?? QuizHeader()
         paperId = try c.decodeIfPresent(String.self, forKey: .paperId)
+        skills = (try? c.decodeIfPresent([QuizSection].self, forKey: .skills)) ?? []
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
     }
 
@@ -238,15 +241,20 @@ struct Question: Codable, Hashable, Identifiable {
     var options: [String]         // four for mcq, empty for tf
     var answer: Int
     var section: Int?             // index in the request's sections (nil in drafts made before sections)
+    var skill: String = ""        // the skill it measures, "" = none; for the teacher only, never printed
+    var reasons: [String] = []    // mcq: the misunderstanding behind each option, "" for the right one; may be empty
 
-    enum CodingKeys: String, CodingKey { case id, kind, text, options, answer, section }
+    enum CodingKeys: String, CodingKey { case id, kind, text, options, answer, section, skill, reasons }
 
-    init(kind: Kind, text: String, options: [String], answer: Int, section: Int? = nil) {
+    init(kind: Kind, text: String, options: [String], answer: Int, section: Int? = nil, skill: String = "",
+         reasons: [String] = []) {
         self.kind = kind
         self.text = text
         self.options = options
         self.answer = answer
         self.section = section
+        self.skill = skill
+        self.reasons = reasons
     }
 
     init(from decoder: Decoder) throws {
@@ -257,6 +265,8 @@ struct Question: Codable, Hashable, Identifiable {
         options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         answer = try c.decodeIfPresent(Int.self, forKey: .answer) ?? 0
         section = try c.decodeIfPresent(Int.self, forKey: .section)
+        skill = (try? c.decodeIfPresent(String.self, forKey: .skill)) ?? ""
+        reasons = (try? c.decodeIfPresent([String].self, forKey: .reasons)) ?? []
     }
 
     /// The letter on the answer sheet.
@@ -312,6 +322,29 @@ struct Paper: Codable, Identifiable, Hashable {
     var questions: [Question]     // multiple choice first, then true/false
     var providers: [String]       // which AI providers wrote / reviewed it
     var quizId: String?           // set on approval
+}
+
+/// One exercise of a lesson, with its answer (for the teacher's copy only).
+struct LessonExercise: Codable, Hashable {
+    var text: String
+    var answer: String
+}
+
+/// «الحصة القادمة» for one group: a 10-minute activity, two exercises and a five-question follow-up quiz. It names
+/// no student; it is kept until the teacher asks for another or deletes the test.
+struct Lesson: Codable, Hashable, Identifiable {
+    var quizId: String
+    var classId: String           // "" = all the test's classes
+    var groupKey: String          // NextGroup.id
+    var createdAt: String
+    var skill: String
+    var mistake: String
+    var size: Int
+    var activity: String
+    var exercises: [LessonExercise]
+    var quiz: [Question]
+
+    var id: String { quizId + "|" + classId + "|" + groupKey }
 }
 
 /// A textbook PDF the teacher added (Application Support/Gradal/books/<id>.pdf).

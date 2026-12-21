@@ -131,6 +131,8 @@ fun QuizDetailScreen(app: AppState, quizId: String) {
                     Labeled("الأعلى", "${Math.round(percents.maxOrNull() ?: 0.0)}٪")
                     Labeled("الأدنى", "${Math.round(percents.minOrNull() ?: 0.0)}٪")
                     TextButton({ app.open("analysis/${quiz.id}") }) { Text("تحليل الأسئلة") }
+                    TextButton({ app.open("skills/${quiz.id}") }) { Text("المهارات التي تحتاج إلى تعزيز") }
+                    TextButton({ app.open("next/${quiz.id}") }) { Text("الحصة القادمة") }
                 }
             }
             item { Text("النتائج", fontWeight = FontWeight.SemiBold) }
@@ -338,7 +340,7 @@ fun PaperReviewScreen(app: AppState, paperId: String) {
                     OutlinedTextField(p.request.name, { paper = p.copy(request = p.request.copy(name = it)) }, label = { Text("اسم الاختبار") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(p.request.subject, { paper = p.copy(request = p.request.copy(subject = it)) }, label = { Text("المادة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(p.request.grade, { paper = p.copy(request = p.request.copy(grade = it)) }, label = { Text("الصف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Footer("عدّل ما تشاء، ثم اعتمد الاختبار لتُجهَّز أوراقه.")
+                    Footer("عدّل ما تشاء، ثم اعتمد الاختبار لتُجهَّز أوراقه. والمهارة وسبب الخطأ لك وحدك، ولا يُطبعان.")
                 }
             }
             item { Panel { Text("الفصول", fontWeight = FontWeight.SemiBold); ClassPicker(app, p.request.classIds) { paper = p.copy(request = p.request.copy(classIds = it)) } } }
@@ -359,12 +361,24 @@ fun PaperReviewScreen(app: AppState, paperId: String) {
                             IconButton({ paper = p.copy(questions = p.questions.filterIndexed { i, _ -> i != qi }) }) { Icon(Icons.Filled.DeleteOutline, "احذف السؤال") }
                         }
                         OutlinedTextField(q.text, { update(qi, q.copy(text = it)) }, label = { Text("نص السؤال") }, modifier = Modifier.fillMaxWidth())
-                        if (q.kind == Kind.MCQ) for (k in 0 until 4) Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (q.kind == Kind.MCQ) for (k in 0 until 4) { Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ update(qi, q.copy(answer = k)) }) { Icon(if (q.answer == k) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null, tint = if (q.answer == k) Green else MaterialTheme.colorScheme.onSurfaceVariant) }
                             Text(letters[k] + ")")
                             OutlinedTextField(q.options.getOrElse(k) { "" }, { v -> update(qi, q.copy(options = (0 until 4).map { j -> if (j == k) v else q.options.getOrElse(j) { "" } })) },
                                 label = { Text("البديل") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                            if (q.answer != k) OutlinedTextField(q.reasons.getOrElse(k) { "" }, { v -> update(qi, q.copy(reasons = (0 until 4).map { j -> if (j == k) v else q.reasons.getOrElse(j) { "" } })) },
+                                label = { Text("لماذا قد يختاره الطالب؟ (اختياري)", fontSize = 12.sp) }, textStyle = LocalTextStyle.current.copy(fontSize = 13.sp), modifier = Modifier.fillMaxWidth().padding(start = 48.dp))
                         } else Segmented(listOf("0" to tfWords[0], "1" to tfWords[1]), q.answer.toString()) { update(qi, q.copy(answer = it.toInt())) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            var pick by remember { mutableStateOf(false) }
+                            OutlinedTextField(q.skill, { update(qi, q.copy(skill = it)) }, label = { Text("المهارة (اختياري)") }, singleLine = true, modifier = Modifier.weight(1f))
+                            val skills = SkillRules.distinct(p.questions.map { it.skill })
+                            if (skills.isNotEmpty()) Box {
+                                IconButton({ pick = true }) { Icon(Icons.Filled.ArrowDropDown, "مهارات الاختبار") }
+                                DropdownMenu(pick, { pick = false }) { skills.forEach { s -> DropdownMenuItem({ Text(s) }, { pick = false; update(qi, q.copy(skill = s)) }) } }
+                            }
+                        }
                     }
                 }
                 item(key = "add$si") {
@@ -401,10 +415,11 @@ fun ManualQuizScreen(app: AppState, quizId: String?) {
     var count by remember { mutableIntStateOf(existing?.questionCount ?: 20) }
     var classIds by remember { mutableStateOf(existing?.classIds ?: emptyList()) }
     val key = remember { mutableStateListOf<String>().apply { addAll(existing?.key ?: List(20) { "" }) } }
+    val skills = remember { mutableStateListOf<QuizSection>().apply { addAll(existing?.skills ?: emptyList()) } }
     var error by remember { mutableStateOf<String?>(null) }
     fun save() {
         val k = (key.toList() + List(maxOf(0, count - key.size)) { "" }).take(count)
-        try { val q = store.saveManualQuiz(quizId, name, subject, language, classIds, k); if (quizId == null) app.replaceTop("quiz/${q.id}") else app.back() } catch (e: Exception) { error = e.message }
+        try { val q = store.saveManualQuiz(quizId, name, subject, language, classIds, k, skills.toList()); if (quizId == null) app.replaceTop("quiz/${q.id}") else app.back() } catch (e: Exception) { error = e.message }
     }
     Column(Modifier.fillMaxSize()) {
         Bar(if (quizId == null) "اختبار بمفتاح جاهز" else "تعديل المفتاح", app::back) { TextButton(::save) { Text("احفظ", fontWeight = FontWeight.Bold) } }
@@ -433,6 +448,21 @@ fun ManualQuizScreen(app: AppState, quizId: String?) {
                             }
                         }
                     }
+                }
+            }
+            item {
+                Panel {
+                    Text("المهارات (اختياري)", fontWeight = FontWeight.SemiBold)
+                    skills.forEachIndexed { i, s ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(s.name, { skills[i] = s.copy(name = it) }, label = { Text("اسم المهارة") }, singleLine = true, modifier = Modifier.weight(1f))
+                            IconButton({ skills.removeAt(i) }) { Icon(Icons.Filled.DeleteOutline, "احذف المهارة") }
+                        }
+                        Stepper("من السؤال", s.from, 1..count) { skills[i] = s.copy(from = it) }
+                        Stepper("إلى السؤال", s.to, 1..count) { skills[i] = s.copy(to = it) }
+                    }
+                    TextButton({ skills += QuizSection("", minOf((skills.maxOfOrNull { it.to } ?: 0) + 1, count), count) }) { Text("+ مهارة") }
+                    Footer("وزّع الأسئلة على المهارات لترى أيها يحتاج إلى تعزيز. ولا يُطبع منها شيء.")
                 }
             }
             error?.let { item { Text(it, color = Red) } }

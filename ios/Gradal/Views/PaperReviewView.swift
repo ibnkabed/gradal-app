@@ -34,7 +34,7 @@ struct PaperReviewView: View {
                 TextField("المادة", text: p.request.subject)
                 TextField("الصف", text: p.request.grade)
             } footer: {
-                Text("عدّل ما تشاء، ثم اعتمد الاختبار لتُجهَّز أوراقه.")
+                Text("عدّل ما تشاء، ثم اعتمد الاختبار لتُجهَّز أوراقه. والمهارة وسبب الخطأ لك وحدك، ولا يُطبعان.")
             }
             Section("الفصول") {
                 ClassPicker(selected: p.request.classIds)
@@ -42,7 +42,8 @@ struct PaperReviewView: View {
             ForEach(groups(p.wrappedValue), id: \.self) { si in
                 Section {
                     ForEach(indices(p.wrappedValue, si), id: \.self) { qi in
-                        editor(p.questions[qi], number: qi + 1, letters: letters, tfWords: tfWords)
+                        editor(p.questions[qi], number: qi + 1, letters: letters, tfWords: tfWords,
+                               skills: SkillRules.distinct(p.wrappedValue.questions.map(\.skill)))
                     }
                     .onDelete { offsets in
                         let all = indices(p.wrappedValue, si)
@@ -135,7 +136,8 @@ struct PaperReviewView: View {
     }
 
     @ViewBuilder
-    private func editor(_ q: Binding<Question>, number n: Int, letters: [String], tfWords: [String]) -> some View {
+    private func editor(_ q: Binding<Question>, number n: Int, letters: [String], tfWords: [String],
+                        skills: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("\(n).").bold()
@@ -158,6 +160,12 @@ struct PaperReviewView: View {
                         Text(letters[k] + ")")
                         TextField("البديل", text: optionBinding(q, k))
                     }
+                    if q.wrappedValue.answer != k {
+                        TextField("لماذا قد يختاره الطالب؟ (اختياري)", text: reasonBinding(q, k), axis: .vertical)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.leading, 28)
+                    }
                 }
             } else {
                 Picker("الإجابة", selection: q.answer) {
@@ -166,6 +174,19 @@ struct PaperReviewView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            HStack {
+                Image(systemName: "target").foregroundColor(.accentColor)
+                TextField("المهارة (اختياري)", text: q.skill)
+                if !skills.isEmpty {
+                    Menu {
+                        ForEach(skills, id: \.self) { s in Button(s) { q.wrappedValue.skill = s } }
+                    } label: {
+                        Image(systemName: "chevron.up.chevron.down")
+                    }
+                    .accessibilityLabel("مهارات الاختبار")
+                }
+            }
+            .font(.callout)
         }
         .padding(.vertical, 4)
     }
@@ -175,6 +196,14 @@ struct PaperReviewView: View {
                 set: { value in
                     while q.wrappedValue.options.count <= k { q.wrappedValue.options.append("") }
                     q.wrappedValue.options[k] = value
+                })
+    }
+
+    private func reasonBinding(_ q: Binding<Question>, _ k: Int) -> Binding<String> {
+        Binding(get: { k < q.wrappedValue.reasons.count ? q.wrappedValue.reasons[k] : "" },
+                set: { value in
+                    while q.wrappedValue.reasons.count < 4 { q.wrappedValue.reasons.append("") }
+                    q.wrappedValue.reasons[k] = value
                 })
     }
 

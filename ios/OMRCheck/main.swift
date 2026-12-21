@@ -399,6 +399,113 @@ func examSelfTest() -> [String] {
                                      Question(kind: .tf, text: "ع \"x\"", options: [], answer: 1)])
     expect(shown == #"[{"n": 1, "type": "mcq", "text": "س", "options": ["a", "b", "c", "d"], "answer": 2}, {"n": 2, "type": "tf", "text": "ع \"x\"", "answer": false}]"#,
            "shownJSON \(shown)")
+
+    // 7. skills and reasons: optional, never a cause for rejection, and moved with their options
+    let why = #","skill":"  معرفة   العواصم ","why":["","خلطها بأكبر ميناء","خلطها بالمدينة المقدسة","خلطها بمدينة النفط"]}"#
+    let base = #"{"type":"mcq","text":"ما عاصمة المملكة العربية السعودية؟","options":"# + four + #","answer":0"#
+    let full = cleaned(base + why)
+    expect(full?.skill == "معرفة العواصم" && full?.reasons.count == 4 && full?.reasons[0] == "" && full?.reasons[2] == "خلطها بالمدينة المقدسة",
+           "clean skill and why \(String(describing: full))")
+    expect(cleaned(base + #","why":["أ1","ب1","ج1"]}"#)?.reasons == ["", "أ1", "ب1", "ج1"], "clean three reasons")
+    for broken in ["}", #","skill":5,"why":"x"}"#, #","skill":null,"why":[1,2]}"#, #","skill":""# + String(repeating: "م", count: 61) + #"","why":["","","",""]}"#] {
+        let q = cleaned(base + broken)
+        expect(q != nil && q?.skill == "" && q?.reasons == [], "clean with \(broken): \(String(describing: q))")
+    }
+    expect(cleaned(#"{"type":"tf","text":"الشمس نجم من النجوم","answer":true,"skill":"الفلك"}"#)?.skill == "الفلك", "clean tf skill")
+    for seed in UInt64(1)...UInt64(40) {
+        var qs = (0..<9).map { i in
+            Question(kind: .mcq, text: "سؤال \(i)", options: ["a", "b", "c", "d"], answer: i % 4, skill: "s",
+                     reasons: ["a", "b", "c", "d"].enumerated().map { $0.offset == i % 4 ? "" : "why " + $0.element })
+        }
+        ExamMaker.balance(&qs, seed: seed)
+        for q in qs {
+            for k in 0..<4 { expect(q.reasons[k] == (k == q.answer ? "" : "why " + q.options[k]), "balance moved a reason away: \(q)") }
+        }
+    }
+    let old = #"{"id":"1","kind":"mcq","text":"س","options":["a","b","c","d"],"answer":2}"#
+    let oldQuestion = try? JSONDecoder().decode(Question.self, from: Data(old.utf8))
+    expect(oldQuestion?.answer == 2 && oldQuestion?.skill == "" && oldQuestion?.reasons == [], "an old question opens")
+    let oldQuiz = try? JSONDecoder().decode(Quiz.self, from: Data(#"{"id":"1","key":["A","B"]}"#.utf8))
+    expect(oldQuiz?.key.count == 2 && oldQuiz?.skills == [], "an old quiz opens")
+    if let full, let data = try? JSONEncoder().encode(full) {
+        expect((try? JSONDecoder().decode(Question.self, from: data)) == full, "a question with reasons survives saving")
+    }
+
+    // 8. the calls: sixty questions in fives of twelve, a cut reply keeps its complete questions
+    expect(ExamMaker.batch([.mcq: 40, .tf: 20]) == [.mcq: 12, .tf: 0] && ExamMaker.batch([.mcq: 4, .tf: 20]) == [.mcq: 4, .tf: 8]
+           && ExamMaker.batch([.mcq: 0, .tf: -1]) == [.mcq: 0, .tf: 0], "batch")
+    expect(ExamMaker.calls(60) == 7 && ExamMaker.calls(5) == 3, "calls")
+    let cut = #"{"questions":[{"type":"tf","text":"نص فيه } و \" قوس","answer":true},{"type":"tf","text":"عبارة ثانية كاملة","answer":false},{"type":"mcq","text":"مقطو"#
+    expect(ExamMaker.questionList(cut).count == 2 && ExamMaker.questionList("junk").isEmpty, "questionList on a cut reply")
+    let request = PaperRequest(name: "س", subject: "علوم", grade: "", language: "ar", classIds: [], bookId: "b", pageFrom: 1, pageTo: 1, mcq: 5, tf: 0, notes: "")
+    let next = ExamMaker.userPrompt(request, text: "نص", need: [.mcq: 5], avoid: [], skills: ["مهارة أ", "مهارة ب"], mistakes: ["خطأ ما"])
+    expect(next.contains("مهارة أ؛ مهارة ب") && next.contains("- خطأ ما"), "userPrompt names the skills")
+    // the longest reply a call may bring: twelve questions with every text at a realistic length, about 2.5 characters a token
+    let long = String(repeating: "ن", count: 40)
+    let biggest = #"{"type":"mcq","text":""# + String(repeating: "س", count: 110) + #"","options":[""# + [long, long, long, long].joined(separator: #"",""#)
+        + #""],"answer":0,"skill":"جمع الكسور","why":["",""# + [long, long, long].joined(separator: #"",""#) + #""]}"#
+    expect(biggest.count * ExamMaker.perCall * 2 / 5 < 4096, "a call's reply is \(biggest.count * ExamMaker.perCall * 2 / 5) tokens")
+
+    // 9. skills: percent, blanks, early sign, order, groups
+    let items = [
+        SkillItem(skill: "جمع الكسور", key: "A", reasons: ["", "جمع المقامات", "ضرب", ""]),
+        SkillItem(skill: "جَمْع الكسور", key: "B", reasons: ["جمع المقامات", "", "ضرب", ""]),
+        SkillItem(skill: "جمع الكسور.", key: "C", reasons: ["جَمع المقامات", "ضرب", "", ""]),
+        SkillItem(skill: "المقارنة", key: "AD", reasons: ["", "", "عكس", "لا يُحسب"]),
+        SkillItem(skill: "المقارنة", key: ""),
+        SkillItem(skill: "", key: "A"),
+    ]
+    let papers = [
+        SkillPaper(id: "1", name: "طالب أول", answers: ["B", "A", "C", "D", "A", "A"]),
+        SkillPaper(id: "2", name: "طالب ثان", answers: ["A", "B", "", "C", "", "A"]),
+        SkillPaper(id: "3", name: "طالب ثالث", answers: ["A", "B", "C", "C"]),
+        SkillPaper(id: "4", name: "طالب رابع", answers: ["C", "C", "BC", "", "", ""]),
+    ]
+    let results = SkillRules.results(items, papers: papers)
+    expect(results.map(\.skill) == ["المقارنة", "جمع الكسور"], "skills order \(results.map(\.skill))")
+    if results.count == 2 {
+        let compare = results[0], add = results[1]
+        expect(compare.percent == 25 && compare.questions == 1 && compare.early && compare.blank == 1, "skill المقارنة \(compare)")
+        expect(add.percent == 50 && add.questions == 3 && !add.early && add.blank == 1, "skill جمع الكسور \(add)")
+        expect(add.students.map(\.id) == ["4", "1", "2", "3"] && add.below.map(\.id) == ["4", "1"], "below 60 \(add.students)")
+    }
+    expect(SkillRules.results(items, papers: []).isEmpty, "no papers, no percent")
+    let groups = SkillRules.groups(items, papers: papers)
+    expect(groups.map(\.mistake) == ["", "", "جمع المقامات", "ضرب"], "groups \(groups.map(\.mistake))")
+    if groups.count == 4 {
+        expect(groups[0].students.map(\.id) == ["2", "3", "4"], "group المقارنة \(groups[0])")
+        expect(groups[2].students.map(\.id) == ["1"] && groups[2].questions == 2 && groups[2].skill == "جمع الكسور", "group mistake \(groups[2])")
+        expect(groups[3].students.map(\.id) == ["4"], "group ضرب \(groups[3])")
+    }
+    expect(SkillRules.reason(items[3], answer: "D") == nil && SkillRules.reason(items[3], answer: "C") == "عكس", "an accepted letter is no mistake")
+
+    // 10. ranges of a ready-key quiz
+    let ranges = [QuizSection(name: "ب", from: 6, to: 30), QuizSection(name: " أ ", from: 1, to: 5), QuizSection(name: "", from: 1, to: 9)]
+    expect(SkillRules.problem(ranges, count: 10) == nil, "ranges accepted")
+    expect(SkillRules.cleaned(ranges, count: 10) == [QuizSection(name: "أ", from: 1, to: 5), QuizSection(name: "ب", from: 6, to: 10)], "ranges cleaned")
+    expect(SkillRules.problem([QuizSection(name: "أ", from: 1, to: 5), QuizSection(name: "ب", from: 5, to: 7)], count: 10) != nil, "overlap refused")
+    expect(SkillRules.problem([QuizSection(name: "أ", from: 6, to: 5)], count: 10) != nil, "backward range refused")
+    var ready = Quiz(code: 1, name: "س", date: "", classIds: [], language: "ar", key: ["A", "", "B"], sections: [], header: QuizHeader())
+    ready.skills = [QuizSection(name: "أ", from: 1, to: 2)]
+    expect(SkillRules.items(ready, paper: nil).map(\.skill) == ["أ", "أ", ""], "items from ranges")
+
+    // 11. the next lesson: what is sent, and what is kept of the reply
+    let sent = LessonRules.messages(skill: "جمع الكسور", mistake: "جمع المقامات", size: 7, grade: "السادس", subject: "الرياضيات", language: "ar")
+    expect(sent.count == 2 && sent[1]["content"] == "المادة: الرياضيات. الصف: السادس. عدد طلاب المجموعة: 7.\nالمهارة: جمع الكسور\nالخطأ المتكرر: جمع المقامات",
+           "lesson message \(sent)")
+    func quizJSON(_ range: Range<Int>) -> String {
+        range.map { #"{"text":"سؤال المتابعة \#($0)","options":["1","2","3","4"],"answer":1}"# }.joined(separator: ",")
+    }
+    var lesson = LessonRules.add(#"{"activity":["1. **ابدأ**","2. طبّق"],"exercises":[{"text":"تمرين","answer":0},{"text":"تمرين ثان","answer":"ب"}],"quiz":["# + quizJSON(0..<3) + "]}", to: LessonDraft())
+    expect(!lesson.complete && lesson.activity == "1. ابدأ\n2. طبّق" && lesson.exercises.first?.answer == "0" && lesson.quiz.count == 3, "lesson first reply \(lesson)")
+    lesson = LessonRules.add(#"{"activity":"غيره","quiz":["# + quizJSON(2..<9) + "]}", to: lesson)
+    expect(lesson.complete && lesson.activity.hasPrefix("1. ابدأ") && lesson.quiz.count == 5, "lesson completed \(lesson)")
+    expect(LessonRules.add("junk", to: LessonDraft()) == LessonDraft(), "lesson junk")
+    let kept = Lesson(quizId: "q", classId: "", groupKey: "m:x", createdAt: "", skill: "جمع الكسور", mistake: "جمع المقامات", size: 7,
+                      activity: lesson.activity, exercises: lesson.exercises, quiz: lesson.quiz)
+    let pupils = LessonRules.text(kept, language: "ar", teacher: false), full2 = LessonRules.text(kept, language: "ar", teacher: true)
+    expect(!pupils.contains("✔") && !pupils.contains("الإجابة") && !pupils.contains("جمع المقامات") && !pupils.contains("ابدأ"), "students' copy \(pupils)")
+    expect(full2.contains("✔") && full2.contains("الإجابة: ب") && full2.contains("جمع المقامات") && full2.contains("ابدأ"), "teacher's copy \(full2)")
     return failures
 }
 

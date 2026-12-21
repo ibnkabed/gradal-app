@@ -13,8 +13,14 @@ struct ManualQuizView: View {
     @State private var count = 20
     @State private var classIds: [String] = []
     @State private var key: [String] = Array(repeating: "", count: 20)
+    @State private var skills: [SkillRange] = []
     @State private var error: String?
     @State private var loaded = false
+
+    private struct SkillRange: Identifiable {
+        let id = UUID()
+        var range: QuizSection
+    }
 
     var body: some View {
         NavigationStack {
@@ -57,6 +63,32 @@ struct ManualQuizView: View {
                         .environment(\.layoutDirection, language == "ar" ? LayoutDirection.rightToLeft : .leftToRight)
                     }
                 }
+                Section {
+                    ForEach($skills) { $s in
+                        VStack(alignment: .leading) {
+                            HStack {
+                                TextField("اسم المهارة", text: $s.range.name)
+                                Button(role: .destructive) {
+                                    skills.removeAll { $0.id == s.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("احذف المهارة")
+                            }
+                            Stepper("من السؤال \(s.range.from)", value: $s.range.from, in: 1...count)
+                            Stepper("إلى السؤال \(s.range.to)", value: $s.range.to, in: 1...count)
+                        }
+                    }
+                    Button("+ مهارة") {
+                        let from = min((skills.map(\.range.to).max() ?? 0) + 1, count)
+                        skills.append(SkillRange(range: QuizSection(name: "", from: from, to: count)))
+                    }
+                } header: {
+                    Text("المهارات (اختياري)")
+                } footer: {
+                    Text("وزّع الأسئلة على المهارات لترى أيها يحتاج إلى تعزيز. ولا يُطبع منها شيء.")
+                }
                 if let error {
                     Section { Text(error).foregroundColor(.red) }
                 }
@@ -85,13 +117,14 @@ struct ManualQuizView: View {
         count = q.questionCount
         classIds = q.classIds
         key = q.key
+        skills = q.skills.map { SkillRange(range: $0) }
     }
 
     private func save() {
         let k = Array((key + Array(repeating: "", count: max(0, count - key.count))).prefix(count))
         do {
             let quiz = try store.saveManualQuiz(id: quizId, name: name, subject: subject, language: language,
-                                                classIds: classIds, key: k)
+                                                classIds: classIds, key: k, skills: skills.map(\.range))
             onSaved(quiz)
             dismiss()
         } catch {

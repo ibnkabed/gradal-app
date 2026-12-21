@@ -7,7 +7,7 @@ struct QuizListView: View {
     @State private var scanning = false
     @State private var path: NavigationPath = {
         var p = NavigationPath()
-        if let id = Demo.openQuiz { p.append(Route.quiz(id)) }   // screenshot mode only
+        if let id = Demo.openQuiz { p.append(Demo.route(id)) }   // screenshot mode only
         return p
     }()
     @State private var newFromBook = false
@@ -16,6 +16,9 @@ struct QuizListView: View {
     enum Route: Hashable {
         case quiz(String)
         case draft(String)
+        case skills(String)       // skills, nextLesson and lesson: opened directly in screenshot mode only
+        case nextLesson(String)
+        case lesson(String)
     }
 
     var body: some View {
@@ -96,6 +99,12 @@ struct QuizListView: View {
                 switch route {
                 case .quiz(let id):
                     QuizDetailView(quizId: id, path: $path)
+                case .skills(let id):
+                    SkillsView(quizId: id)
+                case .nextLesson(let id):
+                    NextLessonView(quizId: id)
+                case .lesson(let id):
+                    if let g = Demo.group { LessonView(quizId: id, classId: "", group: g) }
                 case .draft(let id):
                     PaperReviewView(paperId: id) { quiz in
                         path = NavigationPath()

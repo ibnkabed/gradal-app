@@ -60,7 +60,7 @@ jobs:
           bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl install "$UDID" "$app"
           mkdir -p screenshots
-          for screen in quizzes detail students settings about; do
+          for screen in quizzes detail students settings about draft skills next lesson; do
             xcrun simctl terminate "$UDID" "$bundle" || true
             xcrun simctl launch "$UDID" "$bundle" -demo "$screen"
             sleep 8

@@ -407,6 +407,35 @@ table.head.ar td.min { text-align: center; width: 23% }
         out.append("<p style=\"text-align:center;margin-top:5mm;font-weight:600\">${if (ar) "انتهت الأسئلة، بالتوفيق" else "End of the questions. Good luck!"}</p></body></html>")
         return out.toString()
     }
+
+    /**
+     * A group's follow-up paper: the exercises and the quiz for the students (no answers, no mistake), or the teacher's
+     * copy with the activity and the answers. No student is named.
+     */
+    fun lesson(l: Lesson, quiz: Quiz, settings: Settings, logo: ByteArray?, teacher: Boolean): String {
+        val ar = quiz.isArabic
+        val title = LessonRules.title(l, quiz.language)
+        val letters = if (ar) Grading.arabicLetters else Grading.letters
+        fun text(s: String) = escape(s).replace("\n", "<br>")
+        val out = StringBuilder("<!DOCTYPE html><html lang=\"${if (ar) "ar" else "en"}\" dir=\"${if (ar) "rtl" else "ltr"}\"><head><meta charset=\"utf-8\"><title>${escape(title)}</title><style>$CSS</style></head><body>")
+        out.append(header(settings, quiz.copy(name = title, header = quiz.header.copy(title = title)), logo))
+        if (teacher) {
+            out.append("<div class=\"note\"><b>${if (ar) "نسخة المعلم" else "Teacher's copy"}</b>")
+            if (l.mistake.isNotEmpty()) out.append(" — ${if (ar) "الخطأ المتكرر:" else "Repeated mistake:"} ${escape(l.mistake)}")
+            out.append("</div><h2>${if (ar) "نشاط ${LessonRules.MINUTES} دقائق" else "${LessonRules.MINUTES}-minute activity"}</h2><p>${text(l.activity)}</p>")
+        } else out.append("<div class=\"who\"><span>${if (ar) "اسم الطالب:" else "Student's name:"}</span></div>")
+        out.append("<h2>${if (ar) "التمارين" else "Exercises"}</h2>")
+        l.exercises.forEachIndexed { i, e ->
+            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">${i + 1}.</span> ${text(e.text)}</div>")
+            out.append(if (teacher) "<div><b>${if (ar) "الإجابة:" else "Answer:"}</b> ${text(e.answer)}</div></div>" else "<div style=\"height:22mm\"></div></div>")
+        }
+        out.append("<h2>${if (ar) "اختبار المتابعة" else "Follow-up quiz"}</h2>")
+        l.quiz.forEachIndexed { i, q ->
+            val cells = q.options.take(4).mapIndexed { j, o -> "<div class=\"opt${if (teacher && j == q.answer) " right" else ""}\"><b>${letters[j]})</b>${escape(o)}</div>" }.joinToString("")
+            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">${i + 1}.</span> ${escape(q.text)}</div><div class=\"opts\">$cells</div></div>")
+        }
+        return out.append("</body></html>").toString()
+    }
 }
 
 /** The system print dialog (a printer, or «Save as PDF»), for a PDF file or for HTML laid out by WebView. */

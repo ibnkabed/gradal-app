@@ -93,7 +93,10 @@ enum BookRules {
 
 enum ExamMaker {
     static let maxText = 60000
-    static let rounds = 3
+    /// Questions asked for in one call. With a skill and the reasons a question takes about 300 tokens, so twelve stay
+    /// under the 4096 a free model may stop at; a 60-question test is written in five calls.
+    static let perCall = 12
+    static let extraCalls = 2
     static let minQuestions = 5
     static let maxQuestions = 60
 
@@ -114,22 +117,42 @@ enum ExamMaker {
             return "أنت معلم سعودي خبير يكتب أسئلة اختبار مدرسي من صفحات الكتاب المعطاة فقط، بالعربية الفصحى السليمة. "
                 + "القواعد: كل سؤال يُجاب من النص وحده؛ لا تكرار في المعنى؛ عبارة السؤال قصيرة وواضحة (لا تتجاوز 150 حرفًا)؛ "
                 + "في الاختيار من متعدد أربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح، ولا «جميع ما سبق» ولا «لا شيء مما سبق»؛ "
-                + "في الصح والخطأ عبارة واحدة صحيحة تمامًا أو خاطئة تمامًا بحسب النص، بلا نفي مزدوج. "
+                + "في الصح والخطأ عبارة واحدة صحيحة تمامًا أو خاطئة تمامًا بحسب النص، بلا نفي مزدوج؛ "
+                + "لكل سؤال skill: اسم قصير للمهارة التي يقيسها (كلمتان إلى خمس)، ومهارات الاختبار كله من 3 إلى 6 تتكرر بالكلمات نفسها حرفيًا؛ "
+                + "وفي الاختيار من متعدد why: لكل بديل خاطئ الفهم الخاطئ الذي يجعل الطالب يختاره في عشر كلمات على الأكثر، بلا ذكر حرف البديل أو رقمه، "
+                + "وبالكلمات نفسها إن تكرر الخطأ نفسه في سؤال آخر، ونص فارغ للبديل الصحيح. "
                 + "أعد JSON فقط بهذا الشكل: "
-                + #"{"questions":[{"type":"mcq","text":"...","options":["...","...","...","..."],"answer":0},"#
-                + #"{"type":"tf","text":"...","answer":true}]} حيث answer في الاختيار رقم البديل الصحيح من 0 إلى 3."#
+                + #"{"questions":[{"type":"mcq","text":"...","options":["...","...","...","..."],"answer":0,"skill":"...","why":["","...","...","..."]},"#
+                + #"{"type":"tf","text":"...","answer":true,"skill":"..."}]} حيث answer في الاختيار رقم البديل الصحيح من 0 إلى 3، "#
+                + "وعناصر why بترتيب البدائل."
         }
         return "You are an experienced school teacher writing a classroom test only from the given textbook pages, in "
             + "clear correct English. Rules: every question is answerable from the text alone; no two questions test the same "
             + "point; stems are short and clear (max 150 characters); multiple choice has four different, plausible, short "
             + "options with exactly one correct, never 'all/none of the above'; true/false statements are fully true or "
-            + "fully false according to the text, no double negatives. Return JSON only, shaped: "
-            + #"{"questions":[{"type":"mcq","text":"...","options":["...","...","...","..."],"answer":0},"#
-            + #"{"type":"tf","text":"...","answer":true}]} where a multiple-choice answer is the index 0-3 of the correct option."#
+            + "fully false according to the text, no double negatives; every question has a skill: a short name (two to five "
+            + "words) of the skill it measures, with 3 to 6 skills for the whole test, repeated word for word; multiple choice also "
+            + "has why: for each wrong option the misunderstanding that leads a student to choose it, ten words at most, never naming "
+            + "an option's letter or number, in the same words when another question has the same mistake, and an empty text for the "
+            + "correct option. Return JSON only, shaped: "
+            + #"{"questions":[{"type":"mcq","text":"...","options":["...","...","...","..."],"answer":0,"skill":"...","why":["","...","...","..."]},"#
+            + #"{"type":"tf","text":"...","answer":true,"skill":"..."}]} where a multiple-choice answer is the index 0-3 of the correct "#
+            + "option and why follows the order of the options."
     }
 
-    /// `need`: how many of each kind to write now; `avoid`: the stems already written (at most 60 are listed).
-    static func userPrompt(_ request: PaperRequest, text: String, need: [Question.Kind: Int], avoid: [String]) -> String {
+    /// What one call asks for out of what is still missing: at most `perCall`, multiple choice first.
+    static func batch(_ missing: [Question.Kind: Int]) -> [Question.Kind: Int] {
+        let mcq = min(max(missing[.mcq] ?? 0, 0), perCall)
+        return [.mcq: mcq, .tf: min(max(missing[.tf] ?? 0, 0), perCall - mcq)]
+    }
+
+    /// The most calls a test of this many questions may take.
+    static func calls(_ total: Int) -> Int { (total + perCall - 1) / perCall + extraCalls }
+
+    /// `need`: how many of each kind to write now; `avoid`: the stems already written (at most 60 are listed);
+    /// `skills` and `mistakes`: the names already used, to be used again as they are.
+    static func userPrompt(_ request: PaperRequest, text: String, need: [Question.Kind: Int], avoid: [String],
+                           skills: [String] = [], mistakes: [String] = []) -> String {
         let ar = request.language == "ar"
         var asks: [String] = []
         let mcq = need[.mcq] ?? 0, tf = need[.tf] ?? 0
@@ -146,6 +169,16 @@ enum ExamMaker {
         if !avoid.isEmpty {
             head += (ar ? "\nلا تكرر هذه الأسئلة الموجودة:\n" : "\nDo not repeat these existing questions:\n")
                 + avoid.prefix(60).map { "- \($0)" }.joined(separator: "\n")
+        }
+        if !skills.isEmpty {
+            head += (ar ? "\nالمهارات المستعملة في هذا الاختبار، فاستعمل أسماءها حرفيًا ولا تتجاوز 6 مهارات للاختبار كله: "
+                        : "\nSkills already used in this test; use these names word for word, and at most 6 skills in the whole test: ")
+                + skills.joined(separator: ar ? "؛ " : "; ")
+        }
+        if !mistakes.isEmpty {
+            head += (ar ? "\nأخطاء كُتبت من قبل، فإن تكرر أحدها فاكتبه بكلماته نفسها:\n"
+                        : "\nMistakes already described; when one comes again, use the same words:\n")
+                + mistakes.prefix(60).map { "- \($0)" }.joined(separator: "\n")
         }
         return head + (ar ? "\n\nنص الصفحات:\n" : "\n\nThe pages:\n") + text
     }
@@ -219,6 +252,52 @@ enum ExamMaker {
         return [:]
     }
 
+    /// The questions of a writing reply. A reply cut short (a model's output limit) still gives its complete ones.
+    static func questionList(_ reply: String) -> [Any] {
+        if let list = parseJSON(reply)["questions"] as? [Any] { return list }
+        guard let start = reply.range(of: "[") else { return [] }
+        var out: [Any] = []
+        var depth = 0, inText = false, escaped = false
+        var from = reply.startIndex
+        var i = start.upperBound
+        while i < reply.endIndex {
+            let c = reply[i]
+            if inText {
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inText = false }
+            } else if c == "\"" {
+                inText = true
+            } else if c == "{" {
+                if depth == 0 { from = i }
+                depth += 1
+            } else if c == "}" && depth > 0 {
+                depth -= 1
+                if depth == 0, let one = try? JSONSerialization.jsonObject(with: Data(reply[from...i].utf8)) { out.append(one) }
+            }
+            i = reply.index(after: i)
+        }
+        return out
+    }
+
+    /// The skill's name, or "" when it is missing or too long to be one.
+    static func cleanSkill(_ v: Any?) -> String {
+        guard let s = v as? String else { return "" }
+        let name = squash(s)
+        return name.count <= SkillRules.maxSkill && !SkillRules.key(name).isEmpty ? name : ""
+    }
+
+    /// The reasons in the options' order with "" for the right one: from four texts, or three for the wrong options in
+    /// order. Anything else gives none; a question is never rejected for them.
+    static func cleanReasons(_ v: Any?, answer: Int) -> [String] {
+        guard let list = v as? [Any], list.count == 3 || list.count == 4 else { return [] }
+        var out = list.map { one -> String in
+            let t = squash(one as? String ?? "")
+            return SkillRules.key(t).isEmpty ? "" : String(t.prefix(SkillRules.maxReason))
+        }
+        if out.count == 3 { out.insert("", at: answer) }
+        out[answer] = ""
+        return out.contains { !$0.isEmpty } ? out : []
+    }
+
     /// Lower-cased, every run of non-word characters made one space (for "is this the same question?").
     static func norm(_ s: String) -> String {
         Pattern.replace(#"[^\p{L}\p{N}_]+"#, in: s.lowercased(), with: " ")
@@ -249,7 +328,7 @@ enum ExamMaker {
                 value = jsonBool(d["answer"])
             }
             guard let value else { return nil }
-            return Question(kind: .tf, text: text, options: [], answer: value ? 0 : 1)
+            return Question(kind: .tf, text: text, options: [], answer: value ? 0 : 1, skill: cleanSkill(d["skill"]))
         }
 
         guard let list = d["options"] as? [Any] else { return nil }
@@ -272,11 +351,13 @@ enum ExamMaker {
             answer = jsonInt(d["answer"])
         }
         guard let answer, answer >= 0, answer <= 3 else { return nil }
-        return Question(kind: .mcq, text: text, options: options, answer: answer)
+        return Question(kind: .mcq, text: text, options: options, answer: answer, skill: cleanSkill(d["skill"]),
+                        reasons: cleanReasons(d["why"], answer: answer))
     }
 
     /// Shuffles the options of each MCQ so the correct letters are spread evenly (each letter as often as the
-    /// others, within one) and never three equal letters in a row; the right option stays the right one.
+    /// others, within one) and never three equal letters in a row; the right option stays the right one, and each
+    /// option keeps its reason.
     /// A seed makes it repeatable (the self-test); nil uses the system generator.
     static func balance(_ questions: inout [Question], seed: UInt64?) {
         if let seed {
@@ -298,11 +379,11 @@ enum ExamMaker {
         for (index, target) in zip(mcq, pool) {
             var q = questions[index]
             guard q.options.count == 4, q.answer >= 0, q.answer <= 3 else { continue }
-            let right = q.options[q.answer]
-            var others = q.options.enumerated().filter { $0.offset != q.answer }.map { $0.element }
-            others.shuffle(using: &rng)
-            others.insert(right, at: target)
-            q.options = others
+            var order = (0..<4).filter { $0 != q.answer }
+            order.shuffle(using: &rng)
+            order.insert(q.answer, at: target)
+            q.options = order.map { q.options[$0] }
+            if !q.reasons.isEmpty { q.reasons = order.map { $0 < q.reasons.count ? q.reasons[$0] : "" } }
             q.answer = target
             questions[index] = q
         }

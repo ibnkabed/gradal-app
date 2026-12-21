@@ -43,6 +43,8 @@ targets:
       - path: Gradal/Import
       - path: Gradal/AI/AIProviders.swift
       - path: Gradal/Exam/ExamRules.swift
+      - path: Gradal/Exam/SkillRules.swift
+      - path: Gradal/Exam/LessonRules.swift
       - path: OMRCheck
     settings:
       base:

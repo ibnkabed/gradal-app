@@ -94,6 +94,12 @@ struct QuizDetailView: View {
                 NavigationLink("تحليل الأسئلة") {
                     ItemAnalysisView(quizId: quiz.id)
                 }
+                NavigationLink("المهارات التي تحتاج إلى تعزيز") {
+                    SkillsView(quizId: quiz.id)
+                }
+                NavigationLink("الحصة القادمة") {
+                    NextLessonView(quizId: quiz.id)
+                }
             }
 
             Section("النتائج") {

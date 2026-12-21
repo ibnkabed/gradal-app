@@ -76,12 +76,17 @@ extension ExamMaker {
 
         var used: [String] = []
         var items: [Question] = []
-        for round in 0..<rounds {
-            let need = missing(items)
+        for call in 0..<calls(req.mcq + req.tf) {
+            let need = batch(missing(items))
             if !need.values.contains(where: { $0 != 0 }) { break }
-            progress(round == 0 ? "أكتب الأسئلة…" : "أكمل الأسئلة الناقصة…")
-            let more = try await writeRound(req, text: text, need: need, have: items, exclude: [], ai: ai, used: &used)
-            items += more
+            progress(call == 0 ? "أكتب الأسئلة…" : "كُتب \(items.count) من \(req.mcq + req.tf)، أكمل الباقي…")
+            do {
+                items += try await writeRound(req, text: text, need: need, have: items, exclude: [], ai: ai, used: &used)
+            } catch let e as AIError {
+                if items.isEmpty { throw e }       // what is written already is kept for the teacher
+                progress("توقف المزوّد قبل إكمال الأسئلة: " + e.localizedDescription)
+                break
+            }
         }
 
         // a second provider reviews; the faulty questions are written again by the first
@@ -104,9 +109,14 @@ extension ExamMaker {
                     progress("أعيد كتابة \(bad.count) سؤالًا لم تجتز المراجعة…")
                     let kept = items.enumerated().filter { !bad.contains($0.offset) }.map { $0.element }
                     let rejected = bad.sorted().map { items[$0] }
-                    let rewritten = try await writeRound(req, text: text, need: missing(kept), have: kept + rejected,
-                                                         exclude: [], ai: ai, used: &used)
-                    items = kept + rewritten
+                    var fresh = kept        // a failed call leaves the questions as they were
+                    for _ in 0..<calls(bad.count) - extraCalls {
+                        let need = batch(missing(fresh))
+                        if !need.values.contains(where: { $0 != 0 }) { break }
+                        fresh += try await writeRound(req, text: text, need: need, have: fresh + rejected,
+                                                      exclude: [], ai: ai, used: &used)
+                    }
+                    items = fresh
                 }
             } catch is AIError {
                 progress("تعذّرت المراجعة الثانية، فبقيت الأسئلة كما كُتبت")
@@ -152,17 +162,21 @@ extension ExamMaker {
     @MainActor
     private static func writeRound(_ req: PaperRequest, text: String, need: [Question.Kind: Int], have: [Question],
                                    exclude: Set<String>, ai: AIClient, used: inout [String]) async throws -> [Question] {
-        let messages = [["role": "system", "content": systemPrompt(req.language)],
-                        ["role": "user", "content": userPrompt(req, text: text, need: need, avoid: have.map { $0.text })]]
+        var skills = SkillRules.distinct(have.map(\.skill))
+        let prompt = userPrompt(req, text: text, need: need, avoid: have.map { $0.text }, skills: skills,
+                                mistakes: SkillRules.distinct(have.flatMap(\.reasons)))
+        let messages = [["role": "system", "content": systemPrompt(req.language)], ["role": "user", "content": prompt]]
         let reply = try await ai.chat(messages, jsonMode: true, exclude: exclude, temperature: 0.7)
         used.append(reply.provider)
         var seen = Set(have.map { norm($0.text) })
         var out: [Question] = []
-        for raw in parseJSON(reply.text)["questions"] as? [Any] ?? [] {
-            guard let q = clean(raw) else { continue }
+        for raw in questionList(reply.text) {
+            guard var q = clean(raw) else { continue }
+            q.skill = SkillRules.canonical(q.skill, among: skills)
             let key = norm(q.text)
             if !seen.contains(key) && (need[q.kind] ?? 0) > out.filter({ $0.kind == q.kind }).count {
                 seen.insert(key)
+                if !q.skill.isEmpty && !skills.contains(q.skill) { skills.append(q.skill) }
                 out.append(q)
             }
         }

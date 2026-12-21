@@ -39,6 +39,7 @@ class Store(private val context: Context, val folder: File = File(context.filesD
     var scans = mutableListOf<Scan>(); private set
     var papers = mutableListOf<Paper>(); private set
     var books = mutableListOf<Book>(); private set
+    var lessons = mutableListOf<Lesson>(); private set
     var settings = Settings(); private set
 
     var version by mutableIntStateOf(0); private set
@@ -55,7 +56,7 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         val o = runCatching { JSONObject(File(folder, "store.json").readText()) }.getOrNull() ?: JSONObject()
         fun <T> list(key: String, f: (JSONObject) -> T) = (o.optJSONArray(key)?.objects() ?: emptyList()).mapNotNull { runCatching { f(it) }.getOrNull() }.toMutableList()
         classes = list("classes", SchoolClass::from); students = list("students", Student::from); quizzes = list("quizzes", Quiz::from)
-        scans = list("scans", Scan::from); papers = list("papers", Paper::from); books = list("books", Book::from)
+        scans = list("scans", Scan::from); papers = list("papers", Paper::from); books = list("books", Book::from); lessons = list("lessons", Lesson::from)
         settings = Settings.from(o.optJSONObject("settings"))
         upgradeSheets()
         version++
@@ -77,7 +78,8 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         val o = JSONObject()
             .put("classes", JSONArray(classes.map { it.json() })).put("students", JSONArray(students.map { it.json() }))
             .put("quizzes", JSONArray(quizzes.map { it.json() })).put("scans", JSONArray(scans.map { it.json() }))
-            .put("papers", JSONArray(papers.map { it.json() })).put("books", JSONArray(books.map { it.json() })).put("settings", settings.json())
+            .put("papers", JSONArray(papers.map { it.json() })).put("books", JSONArray(books.map { it.json() }))
+            .put("lessons", JSONArray(lessons.map { it.json() })).put("settings", settings.json())
         val tmp = File(folder, "store.json.tmp")
         tmp.writeText(o.toString())
         tmp.renameTo(File(folder, "store.json"))
@@ -169,15 +171,42 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         return quiz
     }
 
-    fun saveManualQuiz(id: String?, name: String, subject: String, language: String, classIds: List<String>, key: List<String>): Quiz {
+    fun saveManualQuiz(id: String?, name: String, subject: String, language: String, classIds: List<String>, key: List<String>, skills: List<QuizSection> = emptyList()): Quiz {
+        SkillRules.problem(skills, key.size)?.let { throw StoreError(it) }
         val base = quiz(id) ?: Quiz.make(0, name, today(), classIds, language, key, emptyList(), QuizHeader())
-        return saveQuiz(base.copy(name = name, language = language, classIds = classIds, key = key, header = base.header.copy(subject = subject, title = name, extra = teacherLine(language))))
+        return saveQuiz(base.copy(name = name, language = language, classIds = classIds, key = key, skills = SkillRules.cleaned(skills, key.size), header = base.header.copy(subject = subject, title = name, extra = teacherLine(language))))
     }
 
     fun deleteQuiz(id: String) {
         val i = quizzes.indexOfFirst { it.id == id }; if (i < 0) return
-        quizzes[i] = quizzes[i].copy(deleted = true); papers.removeAll { it.quizId == id }; clearPrints(id); save()
+        quizzes[i] = quizzes[i].copy(deleted = true); papers.removeAll { it.quizId == id }; lessons.removeAll { it.quizId == id }; clearPrints(id); save()
     }
+
+    // skills and the next lesson
+
+    data class SkillData(val papers: List<SkillPaper>, val roster: Int, val missing: List<String>)
+
+    /**
+     * The counted papers of a class ("" = every paper of the test, unknown IDs too), and the active students of the class
+     * (or of the test's classes) who have none.
+     */
+    fun skillPapers(quiz: Quiz, classId: String): SkillData {
+        val roster = (if (classId.isEmpty()) quiz.classIds else listOf(classId)).flatMap { studentsInClass(it) }.distinctBy { it.id }
+        val order = roster.withIndex().associate { it.value.id to it.index }
+        val handed = HashSet<String>()
+        val papers = countedScans(quiz).mapNotNull { scan ->
+            val student = resolvedStudent(scan, quiz)
+            if (classId.isNotEmpty() && student?.classIds?.contains(classId) != true) return@mapNotNull null
+            student?.let { handed += it.id }
+            SkillPaper(student?.id ?: scan.id, displayName(scan, quiz), scan.answers)
+        }.sortedBy { order[it.id] ?: Int.MAX_VALUE }
+        return SkillData(papers, roster.size, roster.filter { it.id !in handed }.map { it.name })
+    }
+
+    fun skillItems(quiz: Quiz) = SkillRules.items(quiz, paper(quiz.paperId))
+    fun lesson(id: String) = lessons.firstOrNull { it.id == id }
+    fun saveLesson(lesson: Lesson) { val i = lessons.indexOfFirst { it.id == lesson.id }; if (i >= 0) lessons[i] = lesson else lessons += lesson; save() }
+    fun lessonHtml(lesson: Lesson, quiz: Quiz, teacher: Boolean) = PaperHtml.lesson(lesson, quiz, settings, headerLogo, teacher)
 
     private fun teacherLine(language: String) = settings.teacher.trim().let { if (it.isEmpty()) "" else (if (language == "ar") "المعلم: " else "Teacher: ") + it }
 
@@ -199,7 +228,7 @@ class Store(private val context: Context, val folder: File = File(context.filesD
             if (loose.isNotEmpty()) groups += (names[kind] ?: "") to loose
         }
         val kept = groups.filter { it.second.isNotEmpty() }
-        val questions = kept.flatMap { it.second }
+        val questions = kept.flatMap { it.second }.map { it.copy(skill = ExamMaker.squash(it.skill)) }
         if (questions.size !in SheetGeometry.MIN_QUESTIONS..SheetGeometry.MAX_QUESTIONS) throw StoreError("عدد الأسئلة من ${SheetGeometry.MIN_QUESTIONS} إلى ${SheetGeometry.MAX_QUESTIONS}")
         val req = input.request
         var start = 1

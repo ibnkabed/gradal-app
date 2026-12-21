@@ -16,9 +16,10 @@ struct StoreFile: Codable {
     var scans: [Scan] = []
     var papers: [Paper] = []
     var books: [Book] = []
+    var lessons: [Lesson] = []
     var settings = Settings()
 
-    enum CodingKeys: String, CodingKey { case classes, students, quizzes, scans, papers, books, settings }
+    enum CodingKeys: String, CodingKey { case classes, students, quizzes, scans, papers, books, lessons, settings }
 
     init() {}
 
@@ -30,6 +31,7 @@ struct StoreFile: Codable {
         scans = (try? c.decodeIfPresent([Scan].self, forKey: .scans)) ?? []
         papers = (try? c.decodeIfPresent([Paper].self, forKey: .papers)) ?? []
         books = (try? c.decodeIfPresent([Book].self, forKey: .books)) ?? []
+        lessons = (try? c.decodeIfPresent([Lesson].self, forKey: .lessons)) ?? []
         settings = (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings()
     }
 }
@@ -68,6 +70,8 @@ struct StoreError: LocalizedError {
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var db: StoreFile
+    /// Lessons being written now, so leaving their screen and coming back shows it.
+    @Published var writingLessons: Set<String> = []
 
     let folder: URL
     private var imagesFolder: URL { folder.appendingPathComponent("scans", isDirectory: true) }
@@ -308,7 +312,8 @@ final class Store: ObservableObject {
     /// A quiz with a key the teacher typed (a test prepared elsewhere).
     @discardableResult
     func saveManualQuiz(id: String?, name: String, subject: String, language: String, classIds: [String],
-                        key: [String]) throws -> Quiz {
+                        key: [String], skills: [QuizSection] = []) throws -> Quiz {
+        if let problem = SkillRules.problem(skills, count: key.count) { throw StoreError(message: problem) }
         var quiz = id.flatMap { self.quiz($0) }
             ?? Quiz(code: 0, name: name, date: DayFormat.today(), classIds: classIds, language: language,
                     key: key, sections: [], header: QuizHeader())
@@ -316,6 +321,7 @@ final class Store: ObservableObject {
         quiz.language = language
         quiz.classIds = classIds
         quiz.key = key
+        quiz.skills = SkillRules.cleaned(skills, count: key.count)
         quiz.header.subject = subject
         quiz.header.title = name
         quiz.header.extra = teacherLine(language)
@@ -326,7 +332,42 @@ final class Store: ObservableObject {
         guard let i = db.quizzes.firstIndex(where: { $0.id == id }) else { return }
         db.quizzes[i].deleted = true
         db.papers.removeAll { $0.quizId == id }
+        db.lessons.removeAll { $0.quizId == id }
         clearPrints(id)
+        save()
+    }
+
+    // MARK: - Skills and the next lesson
+
+    /// The counted papers of a class ("" = every paper of the test, unknown IDs too), and the active students of the
+    /// class (or of the test's classes) who have none.
+    func skillPapers(_ quiz: Quiz, classId: String) -> (papers: [SkillPaper], roster: Int, missing: [String]) {
+        var seen = Set<String>()
+        let roster = (classId.isEmpty ? quiz.classIds : [classId]).flatMap { students(inClass: $0) }
+            .filter { seen.insert($0.id).inserted }
+        var papers: [SkillPaper] = []
+        var handed = Set<String>()
+        for scan in countedScans(quiz) {
+            let student = resolvedStudent(scan, quiz: quiz)
+            if !classId.isEmpty && student?.classIds.contains(classId) != true { continue }
+            if let student { handed.insert(student.id) }
+            papers.append(SkillPaper(id: student?.id ?? scan.id, name: displayName(scan, quiz: quiz), answers: scan.answers))
+        }
+        let order = Dictionary(roster.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        papers = SkillRules.stable(papers) { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        return (papers, roster.count, roster.filter { !handed.contains($0.id) }.map(\.name))
+    }
+
+    func skillItems(_ quiz: Quiz) -> [SkillItem] { SkillRules.items(quiz, paper: paper(quiz.paperId)) }
+
+    func lesson(_ id: String) -> Lesson? { db.lessons.first { $0.id == id } }
+
+    func saveLesson(_ lesson: Lesson) {
+        if let i = db.lessons.firstIndex(where: { $0.id == lesson.id }) {
+            db.lessons[i] = lesson
+        } else {
+            db.lessons.append(lesson)
+        }
         save()
     }
 
@@ -376,6 +417,7 @@ final class Store: ObservableObject {
         }
         groups = groups.filter { !$0.questions.isEmpty }
         paper.questions = groups.flatMap { $0.questions }
+        for i in paper.questions.indices { paper.questions[i].skill = ExamMaker.squash(paper.questions[i].skill) }
         let count = paper.questions.count
         guard count >= SheetGeometry.minQuestions, count <= SheetGeometry.maxQuestions else {
             throw StoreError(message: "عدد الأسئلة من \(SheetGeometry.minQuestions) إلى \(SheetGeometry.maxQuestions)")

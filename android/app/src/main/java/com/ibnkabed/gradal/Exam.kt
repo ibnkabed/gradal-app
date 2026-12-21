@@ -69,7 +69,12 @@ object BookText {
 /** The question writer: prompts, parsing, checks and balance (ExamRules.swift), and the steps that talk to the providers (ExamMaker.swift). */
 object ExamMaker {
     const val MAX_TEXT = 60000
-    const val ROUNDS = 3
+    /**
+     * Questions asked for in one call. With a skill and the reasons a question takes about 300 tokens, so twelve stay
+     * under the 4096 a free model may stop at; a 60-question test is written in five calls.
+     */
+    const val PER_CALL = 12
+    const val EXTRA_CALLS = 2
     const val MIN_QUESTIONS = 5
     const val MAX_QUESTIONS = 60
     val sectionNames = mapOf("ar" to mapOf(Kind.MCQ to "اختيار من متعدد", Kind.TF to "صح أو خطأ"), "en" to mapOf(Kind.MCQ to "Multiple Choice", Kind.TF to "True or False"))
@@ -81,18 +86,37 @@ object ExamMaker {
         "أنت معلم سعودي خبير يكتب أسئلة اختبار مدرسي من صفحات الكتاب المعطاة فقط، بالعربية الفصحى السليمة. " +
             "القواعد: كل سؤال يُجاب من النص وحده؛ لا تكرار في المعنى؛ عبارة السؤال قصيرة وواضحة (لا تتجاوز 150 حرفًا)؛ " +
             "في الاختيار من متعدد أربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح، ولا «جميع ما سبق» ولا «لا شيء مما سبق»؛ " +
-            "في الصح والخطأ عبارة واحدة صحيحة تمامًا أو خاطئة تمامًا بحسب النص، بلا نفي مزدوج. " +
-            "أعد JSON فقط بهذا الشكل: " + "{\"questions\":[{\"type\":\"mcq\",\"text\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":0}," +
-            "{\"type\":\"tf\",\"text\":\"...\",\"answer\":true}]} حيث answer في الاختيار رقم البديل الصحيح من 0 إلى 3."
+            "في الصح والخطأ عبارة واحدة صحيحة تمامًا أو خاطئة تمامًا بحسب النص، بلا نفي مزدوج؛ " +
+            "لكل سؤال skill: اسم قصير للمهارة التي يقيسها (كلمتان إلى خمس)، ومهارات الاختبار كله من 3 إلى 6 تتكرر بالكلمات نفسها حرفيًا؛ " +
+            "وفي الاختيار من متعدد why: لكل بديل خاطئ الفهم الخاطئ الذي يجعل الطالب يختاره في عشر كلمات على الأكثر، بلا ذكر حرف البديل أو رقمه، " +
+            "وبالكلمات نفسها إن تكرر الخطأ نفسه في سؤال آخر، ونص فارغ للبديل الصحيح. " +
+            "أعد JSON فقط بهذا الشكل: " + "{\"questions\":[{\"type\":\"mcq\",\"text\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":0,\"skill\":\"...\",\"why\":[\"\",\"...\",\"...\",\"...\"]}," +
+            "{\"type\":\"tf\",\"text\":\"...\",\"answer\":true,\"skill\":\"...\"}]} حيث answer في الاختيار رقم البديل الصحيح من 0 إلى 3، " +
+            "وعناصر why بترتيب البدائل."
     else "You are an experienced school teacher writing a classroom test only from the given textbook pages, in " +
         "clear correct English. Rules: every question is answerable from the text alone; no two questions test the same " +
         "point; stems are short and clear (max 150 characters); multiple choice has four different, plausible, short " +
         "options with exactly one correct, never 'all/none of the above'; true/false statements are fully true or " +
-        "fully false according to the text, no double negatives. Return JSON only, shaped: " +
-        "{\"questions\":[{\"type\":\"mcq\",\"text\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":0}," +
-        "{\"type\":\"tf\",\"text\":\"...\",\"answer\":true}]} where a multiple-choice answer is the index 0-3 of the correct option."
+        "fully false according to the text, no double negatives; every question has a skill: a short name (two to five " +
+        "words) of the skill it measures, with 3 to 6 skills for the whole test, repeated word for word; multiple choice also " +
+        "has why: for each wrong option the misunderstanding that leads a student to choose it, ten words at most, never naming " +
+        "an option's letter or number, in the same words when another question has the same mistake, and an empty text for the " +
+        "correct option. Return JSON only, shaped: " +
+        "{\"questions\":[{\"type\":\"mcq\",\"text\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":0,\"skill\":\"...\",\"why\":[\"\",\"...\",\"...\",\"...\"]}," +
+        "{\"type\":\"tf\",\"text\":\"...\",\"answer\":true,\"skill\":\"...\"}]} where a multiple-choice answer is the index 0-3 of the correct " +
+        "option and why follows the order of the options."
 
-    fun userPrompt(r: PaperRequest, text: String, need: Map<Kind, Int>, avoid: List<String>): String {
+    /** What one call asks for out of what is still missing: at most PER_CALL, multiple choice first. */
+    fun batch(missing: Map<Kind, Int>): Map<Kind, Int> {
+        val mcq = (missing[Kind.MCQ] ?: 0).coerceIn(0, PER_CALL)
+        return mapOf(Kind.MCQ to mcq, Kind.TF to (missing[Kind.TF] ?: 0).coerceIn(0, PER_CALL - mcq))
+    }
+
+    /** The most calls a test of this many questions may take. */
+    fun calls(total: Int) = (total + PER_CALL - 1) / PER_CALL + EXTRA_CALLS
+
+    /** `skills` and `mistakes`: the names already used in this test, to be used again as they are. */
+    fun userPrompt(r: PaperRequest, text: String, need: Map<Kind, Int>, avoid: List<String>, skills: List<String> = emptyList(), mistakes: List<String> = emptyList()): String {
         val ar = r.language == "ar"
         val asks = mutableListOf<String>()
         val mcq = need[Kind.MCQ] ?: 0; val tf = need[Kind.TF] ?: 0
@@ -103,6 +127,10 @@ object ExamMaker {
         else "Subject: $subject. Grade: $grade. Write " + asks.joinToString(" and ") + ", spread over the whole text."
         if (r.notes.isNotEmpty()) head += (if (ar) "\nملاحظة المعلم: " else "\nTeacher's note: ") + r.notes
         if (avoid.isNotEmpty()) head += (if (ar) "\nلا تكرر هذه الأسئلة الموجودة:\n" else "\nDo not repeat these existing questions:\n") + avoid.take(60).joinToString("\n") { "- $it" }
+        if (skills.isNotEmpty()) head += (if (ar) "\nالمهارات المستعملة في هذا الاختبار، فاستعمل أسماءها حرفيًا ولا تتجاوز 6 مهارات للاختبار كله: "
+            else "\nSkills already used in this test; use these names word for word, and at most 6 skills in the whole test: ") + skills.joinToString(if (ar) "؛ " else "; ")
+        if (mistakes.isNotEmpty()) head += (if (ar) "\nأخطاء كُتبت من قبل، فإن تكرر أحدها فاكتبه بكلماته نفسها:\n"
+            else "\nMistakes already described; when one comes again, use the same words:\n") + mistakes.take(60).joinToString("\n") { "- $it" }
         return head + (if (ar) "\n\nنص الصفحات:\n" else "\n\nThe pages:\n") + text
     }
 
@@ -126,6 +154,45 @@ object ExamMaker {
         runCatching { return JSONObject(t) }
         Regex("\\{.*\\}", RegexOption.DOT_MATCHES_ALL).find(t)?.let { m -> runCatching { return JSONObject(m.value) } }
         return JSONObject()
+    }
+
+    /** The questions of a writing reply. A reply cut short (a model's output limit) still gives its complete ones. */
+    fun questionList(reply: String): List<JSONObject> {
+        parseJSON(reply).optJSONArray("questions")?.let { return it.objects() }
+        val start = reply.indexOf('[')
+        if (start < 0) return emptyList()
+        val out = mutableListOf<JSONObject>()
+        var depth = 0; var inText = false; var escaped = false; var from = 0
+        for (i in start + 1 until reply.length) {
+            val c = reply[i]
+            if (inText) { if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') inText = false }
+            else if (c == '"') inText = true
+            else if (c == '{') { if (depth == 0) from = i; depth++ }
+            else if (c == '}' && depth > 0) { depth--; if (depth == 0) runCatching { JSONObject(reply.substring(from, i + 1)) }.getOrNull()?.let { out += it } }
+        }
+        return out
+    }
+
+    /** The skill's name, or "" when it is missing or too long to be one. */
+    fun cleanSkill(v: Any?): String {
+        val name = squash(v as? String ?: return "")
+        return if (name.length <= SkillRules.MAX_SKILL && SkillRules.key(name).isNotEmpty()) name else ""
+    }
+
+    /**
+     * The reasons in the options' order with "" for the right one: from four texts, or three for the wrong options in
+     * order. Anything else gives none; a question is never rejected for them.
+     */
+    fun cleanReasons(v: Any?, answer: Int): List<String> {
+        val list = v as? JSONArray ?: return emptyList()
+        if (list.length() != 3 && list.length() != 4) return emptyList()
+        val out = (0 until list.length()).map { i ->
+            val t = squash(list.opt(i) as? String ?: "")
+            if (SkillRules.key(t).isEmpty()) "" else t.take(SkillRules.MAX_REASON)
+        }.toMutableList()
+        if (out.size == 3) out.add(answer, "")
+        out[answer] = ""
+        return if (out.any { it.isNotEmpty() }) out else emptyList()
     }
 
     fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}_]+"), " ").trim()
@@ -162,7 +229,7 @@ object ExamMaker {
                 is Boolean -> a
                 else -> null
             }
-            return Question(kind = Kind.TF, text = text, options = emptyList(), answer = if (value ?: return null) 0 else 1)
+            return Question(kind = Kind.TF, text = text, options = emptyList(), answer = if (value ?: return null) 0 else 1, skill = cleanSkill(d.opt("skill")))
         }
         val list = d.optJSONArray("options") ?: return null
         val options = (0 until list.length()).map { squash(pyString(list.opt(it))) }
@@ -175,12 +242,12 @@ object ExamMaker {
             else -> null
         }
         if (answer == null || answer !in 0..3) return null
-        return Question(kind = Kind.MCQ, text = text, options = options, answer = answer)
+        return Question(kind = Kind.MCQ, text = text, options = options, answer = answer, skill = cleanSkill(d.opt("skill")), reasons = cleanReasons(d.opt("why"), answer))
     }
 
     fun hasTripleRun(l: List<Int>) = (2 until l.size).any { l[it] == l[it - 1] && l[it - 1] == l[it - 2] }
 
-    /** Spreads the right letters of the MCQs evenly, never three equal in a row; the right option stays right. */
+    /** Spreads the right letters of the MCQs evenly, never three equal in a row; the right option stays right, and each option keeps its reason. */
     fun balance(questions: List<Question>, rng: Random = Random.Default): List<Question> {
         val mcq = questions.indices.filter { questions[it].kind == Kind.MCQ }
         var pool = mcq.indices.map { it % 4 }
@@ -189,10 +256,10 @@ object ExamMaker {
         mcq.zip(pool).forEach { (index, target) ->
             val q = out[index]
             if (q.options.size != 4 || q.answer !in 0..3) return@forEach
-            val right = q.options[q.answer]
-            val others = q.options.filterIndexed { k, _ -> k != q.answer }.shuffled(rng).toMutableList()
-            others.add(target, right)
-            out[index] = q.copy(options = others, answer = target)
+            val order = (0..3).filter { it != q.answer }.shuffled(rng).toMutableList()
+            order.add(target, q.answer)
+            out[index] = q.copy(options = order.map { q.options[it] }, answer = target,
+                reasons = if (q.reasons.isEmpty()) q.reasons else order.map { q.reasons.getOrElse(it) { "" } })
         }
         return out
     }
@@ -226,11 +293,16 @@ object ExamMaker {
         fun missing(have: List<Question>) = Kind.entries.associateWith { k -> (want[k] ?: 0) - have.count { it.kind == k } }
         val used = mutableListOf<String>()
         var items = listOf<Question>()
-        for (round in 0 until ROUNDS) {
-            val need = missing(items)
+        for (call in 0 until calls(req.mcq + req.tf)) {
+            val need = batch(missing(items))
             if (need.values.none { it != 0 }) break
-            progress(if (round == 0) "أكتب الأسئلة…" else "أكمل الأسئلة الناقصة…")
-            items = items + writeRound(req, text, need, items, ai, used)
+            progress(if (call == 0) "أكتب الأسئلة…" else "كُتب ${items.size} من ${req.mcq + req.tf}، أكمل الباقي…")
+            try { items = items + writeRound(req, text, need, items, ai, used) }
+            catch (e: AIError) {
+                if (items.isEmpty()) throw e       // what is written already is kept for the teacher
+                progress("توقف المزوّد قبل إكمال الأسئلة: ${e.message}")
+                break
+            }
         }
         val writer = used.firstOrNull()
         if (ai.linked.any { it.id != writer } && items.isNotEmpty()) {
@@ -245,7 +317,13 @@ object ExamMaker {
                     progress("أعيد كتابة ${bad.size} سؤالًا لم تجتز المراجعة…")
                     val kept = items.filterIndexed { i, _ -> i !in bad }
                     val rejected = bad.sorted().map { items[it] }
-                    items = kept + writeRound(req, text, missing(kept), kept + rejected, ai, used)
+                    var fresh = kept        // a failed call leaves the questions as they were
+                    for (call in 0 until calls(bad.size) - EXTRA_CALLS) {
+                        val need = batch(missing(fresh))
+                        if (need.values.none { it != 0 }) break
+                        fresh = fresh + writeRound(req, text, need, fresh + rejected, ai, used)
+                    }
+                    items = fresh
                 }
             } catch (e: AIError) { progress("تعذّرت المراجعة الثانية، فبقيت الأسئلة كما كُتبت") }
         }
@@ -270,15 +348,19 @@ object ExamMaker {
     }
 
     private suspend fun writeRound(req: PaperRequest, text: String, need: Map<Kind, Int>, have: List<Question>, ai: Ai, used: MutableList<String>): List<Question> {
-        val reply = ai.chat(listOf("system" to systemPrompt(req.language), "user" to userPrompt(req, text, need, have.map { it.text })), true, emptySet(), 0.7)
+        val skills = SkillRules.distinct(have.map { it.skill }).toMutableList()
+        val prompt = userPrompt(req, text, need, have.map { it.text }, skills, SkillRules.distinct(have.flatMap { it.reasons }))
+        val reply = ai.chat(listOf("system" to systemPrompt(req.language), "user" to prompt), true, emptySet(), 0.7)
         used += reply.second
         val seen = have.map { norm(it.text) }.toMutableSet()
         val out = mutableListOf<Question>()
-        val raws = parseJSON(reply.first).optJSONArray("questions") ?: return out
-        for (i in 0 until raws.length()) {
-            val q = clean(raws.opt(i)) ?: continue
+        for (raw in questionList(reply.first)) {
+            val q = (clean(raw) ?: continue).let { it.copy(skill = SkillRules.canonical(it.skill, skills)) }
             val key = norm(q.text)
-            if (key !in seen && (need[q.kind] ?: 0) > out.count { it.kind == q.kind }) { seen += key; out += q }
+            if (key !in seen && (need[q.kind] ?: 0) > out.count { it.kind == q.kind }) {
+                seen += key; out += q
+                if (q.skill.isNotEmpty() && q.skill !in skills) skills += q.skill
+            }
         }
         return out
     }

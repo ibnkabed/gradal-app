@@ -66,7 +66,11 @@ enum PaperPDF {
 
     /// The question paper (mark false) or the answer model (mark true), A4, paginated. Port of reference/paper.py.
     @MainActor static func make(quiz: Quiz, paper: Paper, settings: Settings, mark: Bool) async throws -> Data {
-        let page = html(quiz: quiz, paper: paper, settings: settings, mark: mark)
+        try await render(html(quiz: quiz, paper: paper, settings: settings, mark: mark), title: quiz.name)
+    }
+
+    /// An HTML page of this file as an A4 PDF, paginated.
+    @MainActor static func render(_ page: String, title: String) async throws -> Data {
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 595, height: 842), configuration: WKWebViewConfiguration())
         let loader = PaperLoader()
         webView.navigationDelegate = loader
@@ -80,7 +84,7 @@ enum PaperPDF {
         guard count > 0 else { throw PaperPDFError.failed }
 
         let data = NSMutableData()
-        UIGraphicsBeginPDFContextToData(data, paperRect, [kCGPDFContextTitle as String: quiz.name])
+        UIGraphicsBeginPDFContextToData(data, paperRect, [kCGPDFContextTitle as String: title])
         renderer.prepare(forDrawingPages: NSRange(location: 0, length: count))
         let bounds = UIGraphicsGetPDFContextBounds()
         for i in 0..<count {
@@ -178,6 +182,41 @@ enum PaperPDF {
         out.append("<p style=\"text-align:center;margin-top:5mm;font-weight:600\">\(T.good)</p>")
         out.append("</body></html>")
         return out.joined()
+    }
+}
+
+extension PaperPDF {
+    /// A group's follow-up paper: the exercises and the quiz for the students (no answers, no mistake), or the
+    /// teacher's copy with the activity and the answers. No student is named.
+    static func lessonHTML(_ l: Lesson, quiz: Quiz, settings: Settings, teacher: Bool) -> String {
+        let ar = quiz.isArabic
+        var head = quiz
+        head.name = LessonRules.title(l, language: quiz.language)
+        head.header.title = head.name
+        let letters = ar ? Grading.arabicLetters : Grading.letters
+        func text(_ s: String) -> String { escape(s).replacingOccurrences(of: "\n", with: "<br>") }
+        var out = "<!DOCTYPE html><html lang=\"\(ar ? "ar" : "en")\" dir=\"\(ar ? "rtl" : "ltr")\"><head><meta charset=\"utf-8\">"
+            + "<title>\(escape(head.name))</title><style>\(css)</style></head><body>" + headerHTML(settings: settings, quiz: head)
+        if teacher {
+            out += "<div class=\"note\"><b>\(ar ? "نسخة المعلم" : "Teacher's copy")</b>"
+            if !l.mistake.isEmpty { out += " — \(ar ? "الخطأ المتكرر:" : "Repeated mistake:") \(escape(l.mistake))" }
+            out += "</div><h2>\(ar ? "نشاط \(LessonRules.minutes) دقائق" : "\(LessonRules.minutes)-minute activity")</h2><p>\(text(l.activity))</p>"
+        } else {
+            out += "<div class=\"who\"><span>\(ar ? "اسم الطالب:" : "Student's name:")</span></div>"
+        }
+        out += "<h2>\(ar ? "التمارين" : "Exercises")</h2>"
+        for (i, e) in l.exercises.enumerated() {
+            out += "<div class=\"q\"><div class=\"t\"><span class=\"n\">\(i + 1).</span> \(text(e.text))</div>"
+            out += teacher ? "<div><b>\(ar ? "الإجابة:" : "Answer:")</b> \(text(e.answer))</div></div>" : "<div style=\"height:22mm\"></div></div>"
+        }
+        out += "<h2>\(ar ? "اختبار المتابعة" : "Follow-up quiz")</h2>"
+        for (i, q) in l.quiz.enumerated() {
+            let cells = q.options.prefix(4).enumerated().map { j, o in
+                "<div class=\"opt\(teacher && j == q.answer ? " right" : "")\"><b>\(letters[j]))</b>\(escape(o))</div>"
+            }.joined()
+            out += "<div class=\"q\"><div class=\"t\"><span class=\"n\">\(i + 1).</span> \(escape(q.text))</div><div class=\"opts\">\(cells)</div></div>"
+        }
+        return out + "</body></html>"
     }
 }
 

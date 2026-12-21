@@ -48,29 +48,42 @@ import java.io.File
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class AppUiTest {
     @get:Rule val rule = createEmptyComposeRule()
+    private lateinit var fake: FakeAi
     private lateinit var scenario: ActivityScenario<MainActivity>
     private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val app get() = (ctx.applicationContext as GradalApp).state
     private val store get() = app.store
 
     class FakeAi : Ai {
+        private var written = 0          // a running number: the questions come in several calls and must differ
+        var calls = 0; var lastLesson = ""
         override val linked = listOf(LinkedProvider("gemini", "test-model", stamp()))
         override suspend fun chat(messages: List<Pair<String, String>>, jsonMode: Boolean, exclude: Set<String>, temperature: Double): Pair<String, String> {
             val system = messages.first().second; val user = messages.last().second
             if ("مراجع أسئلة" in system || "strict question reviewer" in system) return "{\"bad\":[]}" to "gemini"
+            if ("نشاطًا واحدًا" in system) {
+                lastLesson = user
+                return JSONObject().put("activity", "1. وزّع البطاقات على المجموعة.\n2. رتّب خطوات صنع الغذاء.\n3. ناقش الخطأ.")
+                    .put("exercises", JSONArray((1..2).map { JSONObject().put("text", "التمرين $it: اذكر ما تحتاجه النبتة.").put("answer", "الضوء والماء") }))
+                    .put("quiz", JSONArray((1..5).map { JSONObject().put("text", "سؤال المتابعة رقم $it").put("options", JSONArray(listOf("الضوء", "الرمل", "الملح", "الحديد"))).put("answer", 0) })).toString() to "gemini"
+            }
+            calls++
             val mcq = Regex("(\\d+) (سؤال اختيار|multiple-choice)").find(user)?.groupValues?.get(1)?.toInt() ?: 0
             val tf = Regex("(\\d+) (عبارة صح|true/false)").find(user)?.groupValues?.get(1)?.toInt() ?: 0
             val qs = JSONArray()
-            repeat(mcq) { i -> qs.put(JSONObject().put("type", "mcq").put("text", "ما الذي تحتاجه النبتة لصنع غذائها؟ ($i)")
-                .put("options", JSONArray(listOf("الضوء $i", "الرمل $i", "الملح $i", "الحديد $i"))).put("answer", 0)) }
-            repeat(tf) { i -> qs.put(JSONObject().put("type", "tf").put("text", "تصنع النبتة غذاءها في الأوراق ($i)").put("answer", i % 2 == 0)) }
+            val skills = listOf("صنع الغذاء", "أجزاء النبتة", "حاجات النبتة")
+            repeat(mcq) { val i = written++; qs.put(JSONObject().put("type", "mcq").put("text", "ما الذي تحتاجه النبتة لصنع غذائها؟ ($i)")
+                .put("options", JSONArray(listOf("الضوء $i", "الرمل $i", "الملح $i", "الحديد $i"))).put("answer", 0)
+                .put("skill", skills[i % 3]).put("why", JSONArray(listOf("", "يظن أن التربة هي الغذاء", "يخلط بين الأملاح والغذاء", "يظن أن المعادن هي الغذاء")))) }
+            repeat(tf) { val i = written++; qs.put(JSONObject().put("type", "tf").put("text", "تصنع النبتة غذاءها في الأوراق ($i)").put("answer", i % 2 == 0).put("skill", skills[i % 3])) }
             return JSONObject().put("questions", qs).toString() to "gemini"
         }
         override suspend fun gemini(file: ByteArray, mime: String, prompt: String, missing: String) = ""
     }
 
     @Before fun open() {
-        (ctx.applicationContext as GradalApp).state = AppState(Store(ctx), FakeAi())
+        fake = FakeAi()
+        (ctx.applicationContext as GradalApp).state = AppState(Store(ctx), fake)
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -228,6 +241,42 @@ class AppUiTest {
         waitFor("ورقة الأسئلة"); shot("12-quiz-with-paper")
         val quiz = store.activeQuizzes.first { it.name == "اختبار الفصل الأول" }
         assertEquals(20, quiz.questionCount)
+        assertEquals("twelve questions a call", 2, fake.calls)
+        val paper = store.paper(quiz.paperId)!!
+        assertTrue(paper.questions.all { it.skill.isNotEmpty() })
+        paper.questions.filter { it.kind == Kind.MCQ }.forEach { q ->
+            assertEquals("", q.reasons[q.answer])
+            q.options.forEachIndexed { k, o -> if (o.startsWith("الرمل")) assertEquals("يظن أن التربة هي الغذاء", q.reasons[k]) }
+        }
+        // nothing of the skills or the mistakes is printed
+        for (mark in listOf(false, true)) store.paperHtml(quiz, mark).let { html -> assertTrue("أجزاء النبتة" !in html && "يظن أن" !in html) }
+
+        // three papers: one student picks the same mistake every time, one leaves blanks, one is all right
+        main { if (store.activeClasses.isEmpty()) store.pasteStudents("سلمان سعد الشمري\nمحمد فهد العنزي\nيوسف خالد الحربي\nعمر سلطان المطيري", "أول متوسط 3") }
+        main { store.saveQuiz(quiz.copy(classIds = listOf(store.activeClasses.last().id))) }
+        val people = store.studentsInClass(store.activeClasses.last().id)
+        main { people.take(3).forEachIndexed { s, p ->
+            val answers = paper.questions.mapIndexed { i, q -> when {
+                s == 0 && q.kind == Kind.MCQ && i % 3 != 2 -> Grading.letters[q.options.indexOfFirst { it.startsWith("الرمل") }]
+                s == 1 && i % 4 == 0 -> ""
+                else -> q.letter
+            } }
+            store.addScan(SheetRead(emptyList(), Homography(DoubleArray(9)), quiz.code, 0, p.gradalId, answers, emptyList()), null)
+        } }
+        rule.waitForIdle()
+        tap("المهارات التي تحتاج إلى تعزيز"); waitFor("سُلّم"); waitFor("3 من ${people.size}"); shot("16-skills")
+        tap("حسب الطالب"); shot("17-skills-by-student")
+        main { app.back() }
+        tap("الحصة القادمة"); waitFor("حسب المهارة"); shot("18-next-lesson")
+        tap("يظن أن التربة هي الغذاء", substring = true)
+        tap("اكتب نشاط المجموعة"); waitFor("نشاط 10 دقائق"); shot("19-lesson")
+        assertTrue(people.none { it.name in fake.lastLesson || it.gradalId in fake.lastLesson } && "يظن أن التربة هي الغذاء" in fake.lastLesson)
+        val lesson = store.lessons.single()
+        store.lessonHtml(lesson, store.quiz(quiz.id)!!, false).let { html -> assertTrue("الضوء والماء" !in html && "يظن أن" !in html && "class=\"opt right\"" !in html) }
+        assertTrue("الضوء والماء" in store.lessonHtml(lesson, store.quiz(quiz.id)!!, true))
+        assertEquals("a lesson survives saving", lesson, Store(ctx).lessons.single())
+        main { app.stack.clear() }
+        main { app.open("quiz/${quiz.id}") }
         save("13-answer-key", render(AnswerSheetPDF.make(quiz, emptyList(), store.settings, store.layout!!, true, null)))
         main { app.stack.clear() }
     }

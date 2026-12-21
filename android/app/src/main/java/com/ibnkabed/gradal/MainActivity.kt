@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -43,6 +46,9 @@ import java.io.File
 /** Everything the screens share, and the screen stack above the tabs. */
 class AppState(val store: Store, val ai: Ai) {
     val stack = mutableStateListOf<String>()
+    /** Outlives the screens: a lesson being written is kept when the teacher leaves its screen. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val writingLessons = mutableStateListOf<String>()
     fun open(route: String) { stack += route }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.size - 1) }
     fun replaceTop(route: String) { back(); open(route) }
@@ -95,13 +101,16 @@ fun Root(app: AppState) {
     }
 }
 
-/** Screens above the tabs, by route: "quiz/<id>", "draft/<id>", "new", "manual", "manual/<id>", "scan", "review/<scanId>/<quizId>", "analysis/<id>". */
+/** Screens above the tabs, by route: "quiz/<id>", "draft/<id>", "new", "manual", "manual/<id>", "scan", "review/<scanId>/<quizId>", "analysis/<id>", "skills/<id>/<class>", "next/<id>/<class>", "lesson/<id>/<class>/<group>". */
 @Composable
 fun Route(app: AppState, route: String) {
     val parts = route.split("/")
     when (parts[0]) {
         "quiz" -> QuizDetailScreen(app, parts[1])
         "analysis" -> AnalysisScreen(app, parts[1])
+        "skills" -> SkillsScreen(app, parts[1], classOf(parts.getOrNull(2)))
+        "next" -> NextLessonScreen(app, parts[1], classOf(parts.getOrNull(2)))
+        "lesson" -> LessonScreen(app, parts[1], classOf(parts[2]), parts[3])
         "draft" -> PaperReviewScreen(app, parts[1])
         "new" -> NewFromBookScreen(app)
         "manual" -> ManualQuizScreen(app, parts.getOrNull(1))

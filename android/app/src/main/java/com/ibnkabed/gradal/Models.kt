@@ -88,6 +88,8 @@ data class Quiz(
     val id: String = newId(), val code: Int, val name: String, val date: String, val classIds: List<String>, val language: String,
     val questionCount: Int, val sheet: QuizSheet? = null, val key: List<String>, val points: List<Double>, val sections: List<QuizSection>,
     val header: QuizHeader, val paperId: String? = null, val deleted: Boolean = false,
+    /** A ready-key quiz: the skill of each range of questions (never printed). */
+    val skills: List<QuizSection> = emptyList(),
 ) {
     val isArabic get() = language == "ar"
     val sheetReady get() = sheet != null && sheet.questionBubbles.size >= questionCount && questionCount > 0
@@ -95,7 +97,8 @@ data class Quiz(
 
     fun json() = JSONObject().put("id", id).put("code", code).put("name", name).put("date", date).put("classIds", JSONArray(classIds))
         .put("language", language).put("questionCount", questionCount).put("key", JSONArray(key)).put("points", JSONArray(points))
-        .put("sections", JSONArray(sections.map { it.json() })).put("header", header.json()).put("deleted", deleted).apply {
+        .put("sections", JSONArray(sections.map { it.json() })).put("header", header.json()).put("deleted", deleted)
+        .put("skills", JSONArray(skills.map { it.json() })).apply {
             sheet?.let { put("sheet", it.json()) }; paperId?.let { put("paperId", it) }
         }
 
@@ -110,7 +113,7 @@ data class Quiz(
             return Quiz(o.getString("id"), o.optInt("code"), o.optString("name"), o.optString("date"), o.strings("classIds"), o.optString("language", "ar"),
                 o.optInt("questionCount", key.size), o.optJSONObject("sheet")?.let { runCatching { QuizSheet.from(it) }.getOrNull() }, key, o.doubles("points"),
                 o.optJSONArray("sections")?.objects()?.map { QuizSection.from(it) } ?: emptyList(), QuizHeader.from(o.optJSONObject("header")),
-                o.str("paperId"), o.optBoolean("deleted"))
+                o.str("paperId"), o.optBoolean("deleted"), o.optJSONArray("skills")?.objects()?.map { QuizSection.from(it) } ?: emptyList())
         }
     }
 }
@@ -130,14 +133,22 @@ data class Scan(
 
 enum class Kind(val id: String) { MCQ("mcq"), TF("tf"); companion object { fun of(s: String?) = if (s == "tf") TF else MCQ } }
 
-/** A question written by the AI or by the teacher. answer: the right option's index; for true/false 0 = true, 1 = false. */
-data class Question(val id: String = newId(), val kind: Kind, val text: String, val options: List<String>, val answer: Int, val section: Int? = null) {
+/**
+ * A question written by the AI or by the teacher. answer: the right option's index; for true/false 0 = true, 1 = false.
+ * skill ("" = none) and reasons (the misunderstanding behind each option, "" for the right one; may be empty) are for
+ * the teacher only and never printed.
+ */
+data class Question(
+    val id: String = newId(), val kind: Kind, val text: String, val options: List<String>, val answer: Int, val section: Int? = null,
+    val skill: String = "", val reasons: List<String> = emptyList(),
+) {
     val letter get() = Grading.letters[answer.coerceIn(0, 3)]
     fun json() = JSONObject().put("id", id).put("kind", kind.id).put("text", text).put("options", JSONArray(options)).put("answer", answer)
-        .apply { section?.let { put("section", it) } }
+        .put("skill", skill).put("reasons", JSONArray(reasons)).apply { section?.let { put("section", it) } }
     companion object {
         fun from(o: JSONObject) = Question(o.optString("id").ifEmpty { newId() }, Kind.of(o.optString("kind")), o.optString("text"), o.strings("options"),
-            o.optInt("answer"), if (o.has("section") && !o.isNull("section")) o.optInt("section") else null)
+            o.optInt("answer"), if (o.has("section") && !o.isNull("section")) o.optInt("section") else null,
+            o.str("skill") ?: "", o.strings("reasons"))
     }
 }
 
@@ -177,6 +188,28 @@ data class Paper(val id: String = newId(), val createdAt: String, val request: P
     companion object {
         fun from(o: JSONObject) = Paper(o.getString("id"), o.optString("createdAt"), PaperRequest.from(o.getJSONObject("request")),
             o.optJSONArray("questions")?.objects()?.map { Question.from(it) } ?: emptyList(), o.strings("providers"), o.str("quizId"))
+    }
+}
+
+/** One exercise of a lesson, with its answer (for the teacher's copy only). */
+data class LessonExercise(val text: String, val answer: String) {
+    fun json() = JSONObject().put("text", text).put("answer", answer)
+    companion object { fun from(o: JSONObject) = LessonExercise(o.optString("text"), o.optString("answer")) }
+}
+
+/** «الحصة القادمة» for one group: a 10-minute activity, two exercises and a five-question follow-up quiz. It names no student. */
+data class Lesson(
+    val quizId: String, val classId: String, val groupKey: String, val createdAt: String, val skill: String, val mistake: String, val size: Int,
+    val activity: String, val exercises: List<LessonExercise>, val quiz: List<Question>,
+) {
+    val id get() = id(quizId, classId, groupKey)
+    fun json() = JSONObject().put("quizId", quizId).put("classId", classId).put("groupKey", groupKey).put("createdAt", createdAt).put("skill", skill)
+        .put("mistake", mistake).put("size", size).put("activity", activity).put("exercises", JSONArray(exercises.map { it.json() })).put("quiz", JSONArray(quiz.map { it.json() }))
+    companion object {
+        fun id(quizId: String, classId: String, groupKey: String) = "$quizId|$classId|$groupKey"
+        fun from(o: JSONObject) = Lesson(o.getString("quizId"), o.optString("classId"), o.getString("groupKey"), o.optString("createdAt"), o.optString("skill"),
+            o.optString("mistake"), o.optInt("size"), o.optString("activity"), o.optJSONArray("exercises")?.objects()?.map { LessonExercise.from(it) } ?: emptyList(),
+            o.optJSONArray("quiz")?.objects()?.map { Question.from(it) } ?: emptyList())
     }
 }
 

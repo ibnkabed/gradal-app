@@ -2,7 +2,7 @@
 
 Everything lives on the iPhone, in `Application Support/Gradal/`:
 
-- `store.json`: classes, students, quizzes, scans, papers (questions written in Gradal), books, settings;
+- `store.json`: classes, students, quizzes, scans, papers (questions written in Gradal), books, lessons, settings;
 - `books/<id>.pdf`: the textbooks the teacher added (id = first 8 bytes of the file's SHA-256, hex);
 - `scans/<id>.jpg`: each scanned sheet, straightened (8 px/mm grayscale, from a full-resolution still);
 - `prints/<quizId>/`: the printable PDFs, a cache rebuilt when the quiz, its classes or the settings change.
@@ -38,15 +38,27 @@ for both directions. The reader (`ios/Gradal/OMR/SheetReader.swift`) is a line-b
 { "id": "...", "code": 4407, "name": "...", "date": "2026-10-25", "classIds": ["..."], "language": "ar",
   "questionCount": 20, "sheet": { ... }, "key": ["A", "C", ...], "points": [1, ...],
   "sections": [ { "name": "اختيار من متعدد", "from": 1, "to": 15 }, { "name": "صح أو خطأ", "from": 16, "to": 20 } ],
-  "header": { "subject": "العلوم", "title": "...", "grade": "...", "extra": "المعلم: ..." }, "paperId": "..." }
+  "header": { "subject": "العلوم", "title": "...", "grade": "...", "extra": "المعلم: ..." }, "paperId": "...",
+  "skills": [ { "name": "جمع الكسور", "from": 1, "to": 5 } ] }   // a ready-key quiz only; optional
 // Scan. answers: "" blank, "BD" more than one (never earns). studentId resolved by gradalId, else null.
 { "id": "...", "quizId": "...", "studentId": "..." | null, "gradalId": "101", "answers": ["A", "", "BD"],
   "earned": 12, "possible": 17, "scannedAt": "...", "edited": false, "hasImage": true }
 // Paper. The questions written by the AI (or added by the teacher); a draft until approved (quizId set).
 { "id": "...", "createdAt": "...", "request": { "name", "subject", "grade", "language", "classIds", "bookId",
-  "pageFrom", "pageTo", "mcq", "tf", "notes" }, "questions": [ { "kind": "mcq", "text": "...", "options": [4], "answer": 0 },
+  "pageFrom", "pageTo", "mcq", "tf", "notes" }, "questions": [ { "kind": "mcq", "text": "...", "options": [4], "answer": 0,
+    "skill": "جمع الكسور", "reasons": ["", "...", "...", "..."] },
   { "kind": "tf", "text": "...", "options": [], "answer": 0 } ], "providers": ["gemini"], "quizId": null }
+// Lesson. «الحصة القادمة» for one group; names no student. classId "" = all the test's classes.
+{ "quizId": "...", "classId": "", "groupKey": "s:<skill>" | "m:<mistake>", "createdAt": "...", "skill": "...", "mistake": "",
+  "size": 7, "activity": "...", "exercises": [ { "text": "...", "answer": "..." } ], "quiz": [ five mcq questions ] }
 ```
+
+**Skills.** `skill` and `reasons` (one text per option, "" for the right one) are optional everywhere: older data and
+replies without them still open, and a question is never rejected for them. They are never printed. A skill's percent is
+right answers / (its counted questions × scanned papers); a blank is not right and its number is shown apart; a student
+with no paper is left out. Names are compared without diacritics, hamza forms or punctuation. The rules are
+`ios/Gradal/Exam/SkillRules.swift` and `LessonRules.swift`, and `android/.../Skills.kt`. The writer asks for at most
+twelve questions a call, so a reply stays under the output limit of free models.
 
 **Grading.** For question i: key[i] == "" → not counted; else possible += points[i]; earned += points[i] when the
 answer is exactly one letter and it is in key[i]. The newest scan per student counts.
