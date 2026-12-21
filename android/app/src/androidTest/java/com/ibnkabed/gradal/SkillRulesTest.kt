@@ -119,7 +119,7 @@ class SkillRulesTest {
         val low = ClassTest(two, listOf(sheet("1", setOf(0, 1, 4, 5, 6, 7))), mapOf("1" to 40))
         val weak = InterventionRules.report(listOf(GroupStudent("1", "1")), List(9) { low }).ranked.single()
         assertEquals(45.0, weak.score, 0.001)
-        assertEquals(listOf("ضعيف في «جمع» في 9 اختبارات متتالية", "متوسطه 40٪ في آخر 5 أوراق له"), weak.reasons)
+        assertEquals(listOf("ضعيف في «مقارنة» في 9 اختبارات متتالية", "متوسطه 40٪ في آخر 5 أوراق له"), weak.reasons)
         val single = ClassTest(listOf(SkillItem("س", "A"), SkillItem("", "A")), listOf(SkillPaper("1", "1", listOf("B", "A"))), mapOf("1" to 50))
         assertNull(InterventionRules.longestRun("1", listOf(single, single)))
         assertEquals(3, InterventionRules.longestRun("1", listOf(single, single, single))?.second)

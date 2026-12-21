@@ -548,9 +548,10 @@ func examSelfTest() -> [String] {
     expect(!SkillRules.groups(two, papers: five[4].papers).contains(where: \.classWide), "the repeated mistake stays one student's")
     let one = InterventionRules.report(everyone, tests: [five[0]])
     expect(!one.enoughTests && one.ranked.isEmpty && one.unranked.count == 8, "one test ranks nobody")
+    // weak in both for nine tests: the weaker one is named
     let low = ClassTest(items: two, papers: [sheet("1", [0, 1, 4, 5, 6, 7])], percents: ["1": 40])
     let weak = InterventionRules.report([GroupStudent(id: "1", name: "1")], tests: Array(repeating: low, count: 9)).ranked.first
-    expect(weak?.score == 45 && weak?.reasons == ["ضعيف في «جمع» في 9 اختبارات متتالية", "متوسطه 40٪ في آخر 5 أوراق له"], "caps \(String(describing: weak))")
+    expect(weak?.score == 45 && weak?.reasons == ["ضعيف في «مقارنة» في 9 اختبارات متتالية", "متوسطه 40٪ في آخر 5 أوراق له"], "caps \(String(describing: weak))")
     let single = ClassTest(items: [SkillItem(skill: "س", key: "A"), SkillItem(skill: "", key: "A")], papers: [SkillPaper(id: "1", name: "1", answers: ["B", "A"])], percents: ["1": 50])
     expect(InterventionRules.longestRun("1", tests: [single, single]) == nil && InterventionRules.longestRun("1", tests: [single, single, single])?.count == 3, "a run on two questions says nothing")
     return failures
