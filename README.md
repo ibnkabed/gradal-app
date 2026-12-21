@@ -48,6 +48,10 @@
 | --- | --- | --- | --- | --- |
 | <img src="docs/screenshots/app-quizzes.png" width="160" alt="قائمة الاختبارات"> | <img src="docs/screenshots/app-detail.png" width="160" alt="أوراق الاختبار وإحصاءاته"> | <img src="docs/screenshots/app-students.png" width="160" alt="الفصول والطلاب"> | <img src="docs/screenshots/app-settings.png" width="160" alt="مزودو الذكاء الاصطناعي المجانيون"> | <img src="docs/screenshots/app-about.png" width="160" alt="عن التطبيق وسطر الحقوق"> |
 
+| المهارات التي تحتاج إلى تعزيز | الحصة القادمة | نشاط المجموعة |
+| --- | --- | --- |
+| <img src="docs/screenshots/app-skills.png" width="200" alt="نسبة كل مهارة في الفصل وأسماء من هم دون 60٪"> | <img src="docs/screenshots/app-next.png" width="200" alt="مجموعات حسب المهارة وحسب الخطأ المتكرر"> | <img src="docs/screenshots/app-lesson.png" width="200" alt="نشاط من 10 دقائق وتمرينان واختبار متابعة"> |
+
 ## الوضع الداكن
 
 يتبع التطبيق مظهر الآيفون تلقائيًا، فإذا كان الجوال على الوضع الداكن ظهر به. وتبقى أوراق الاختبار بيضاء للطباعة.
