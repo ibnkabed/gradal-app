@@ -4,24 +4,25 @@
 
 <h1 align="center">Gradal — اختبارات تُكتب بالذكاء الاصطناعي وتُصحَّح بكاميرا الجوال</h1>
 
-<p align="center">
-<a href="https://github.com/ibnkabed/gradal-app/actions/workflows/build-ipa.yml"><img src="https://github.com/ibnkabed/gradal-app/actions/workflows/build-ipa.yml/badge.svg" alt="حالة البناء"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/الترخيص-MIT-green.svg" alt="الترخيص MIT"></a>
-</p>
+**تطبيق مجاني للمعلم على الآيفون والأندرويد: يكتب الاختبار من كتاب المنهج، ويطبع أوراقه، ويصححها بكاميرا الجوال، بلا كمبيوتر.**
 
-**Gradal تطبيق مجاني ومفتوح المصدر للمعلم على الآيفون والأندرويد، يعمل وحده بلا كمبيوتر.**
+[![شاهد المقطع التوضيحي لتطبيق Gradal](docs/video/demo.gif)](https://youtu.be/a8DF5UMfLBE)
+
+**[شاهد المقطع كاملًا على YouTube](https://youtu.be/a8DF5UMfLBE)**
+
+<p align="center">
+  <a href="https://appgallery.huawei.com/app/C120071553"><img src="https://img.shields.io/badge/Android-HUAWEI%20AppGallery-C7000B?style=for-the-badge&logo=huawei&logoColor=white" alt="التنزيل من HUAWEI AppGallery"></a>
+  &nbsp;
+  <a href="https://github.com/ibnkabed/gradal-app/releases/latest/download/Gradal.apk"><img src="https://img.shields.io/badge/Android-Gradal.apk-2e7d32?style=for-the-badge&logo=android&logoColor=white" alt="تنزيل Gradal.apk"></a>
+  &nbsp;
+  <a href="#التثبيت"><img src="https://img.shields.io/badge/iPhone-Downloadal-111111?style=for-the-badge&logo=apple&logoColor=white" alt="التثبيت على الآيفون"></a>
+</p>
 
 **📲 متاح في متجر HUAWEI AppGallery:** [Gradal على AppGallery](https://appgallery.huawei.com/app/C120071553)، أو افتح المتجر واكتب في البحث: Gradal. يُحمَّل ويُثبَّت من المتجر مباشرة، بلا أي طريقة أخرى.
 
 تضيف إليه كتاب المنهج ملف PDF، لأي مادة، بالعربية أو بالإنجليزية، فيكتب أسئلة الاختبار. ثم يجهّز ورقة الأسئلة ونموذج الإجابة وورقة إجابة باسم كل طالب. فتطبعها من الجوال، وتصحح الأوراق بكاميرته في ثوانٍ، وتشارك سجل الدرجات ملف Excel.
 
 **[دليل الاستخدام خطوة بخطوة](دليل-الاستخدام.md)**
-
-## مقطع توضيحي
-
-[![شاهد المقطع التوضيحي لتطبيق Gradal](docs/video/demo.gif)](https://youtu.be/a8DF5UMfLBE)
-
-**[شاهد المقطع كاملًا على YouTube](https://youtu.be/a8DF5UMfLBE)**
 
 ## مزاياه
 
@@ -128,6 +129,11 @@
 - **صحة الأسئلة:** الأسئلة المكتوبة بالذكاء الاصطناعي مسودة، والمعلم مسؤول عن مراجعتها قبل اعتمادها.
 
 ## للمطورين
+
+<p align="center">
+<a href="https://github.com/ibnkabed/gradal-app/actions/workflows/build-ipa.yml"><img src="https://github.com/ibnkabed/gradal-app/actions/workflows/build-ipa.yml/badge.svg" alt="حالة البناء"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/الترخيص-MIT-green.svg" alt="الترخيص MIT"></a>
+</p>
 
 - `ios/`: التطبيق بـ SwiftUI ومشروع XcodeGen. يُبنى بلا Mac في GitHub Actions، وكل وسم `v*` ينشر ملف IPA في الإصدارات.
 - `android/`: نسخة الأندرويد بلغة Kotlin وJetpack Compose، بالقواعد وشكل الورقة وقارئ الكاميرا أنفسها (نُقل كل جزء من نسخة الآيفون سطرًا بسطر). ويبنيها `.github/workflows/android.yml` ويجرّبها في محاكي أندرويد: يرسم أوراق إجابة حقيقية، ويظللها كما يظللها الطالب، ثم يقرؤها بقارئ الكاميرا، ويمر بالشاشات كلها.
