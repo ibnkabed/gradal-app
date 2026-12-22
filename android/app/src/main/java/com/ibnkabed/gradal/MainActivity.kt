@@ -140,7 +140,7 @@ fun Panel(content: @Composable ColumnScope.() -> Unit) = ElevatedCard(Modifier.f
 }
 
 @Composable
-fun Footer(text: String) = Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun Footer(text: String) = Text(text, Modifier.fillMaxWidth(), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 fun Labeled(label: String, value: String) = Row { Text(label, Modifier.weight(1f)); Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -103,7 +103,7 @@ fun PriorityScreen(app: AppState, classId: String) {
                             Text("${i + 1}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(s.name, fontWeight = FontWeight.Bold)
-                                s.reasons.forEach { Text("• $it", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                s.reasons.forEach { Text("• $it", Modifier.fillMaxWidth(), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             }
                         }
                     }
