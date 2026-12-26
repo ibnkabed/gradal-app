@@ -22,6 +22,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           sparse-checkout: |
+            ci
             ios
             shared
             tools
@@ -29,18 +30,9 @@ jobs:
             reference/sheet_layout.py
           sparse-checkout-cone-mode: false
 
-      - name: Number this build (CFBundleVersion = Info.plist base + run number)
-        # The base in Info.plist is never lowered; the run number only grows, so every IPA is newer.
-        # CFBundleShortVersionString is raised by hand in Info.plist for every release with a visible change.
-        run: |
-          set -euo pipefail
-          plist=ios/Gradal/Info.plist
-          base=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")
-          build=$((base + ${{ github.run_number }}))
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$plist"
-          short=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")
-          echo "GRADAL_BUILD=$build" >> "$GITHUB_ENV"
-          echo "Gradal $short ($build)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Number this build (CFBundleVersion = Info.plist base + minutes since 2026)
+        # Never lowered, never reused, whichever service or workflow builds it. The visible version is raised by hand.
+        run: python3 ci/version_guard.py number ios/Gradal/Info.plist
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -149,9 +141,8 @@ jobs:
           test -d "$app_path"
           mkdir -p artifact/Payload
           ditto "$app_path" "artifact/Payload/Gradal.app"
+          python3 ci/version_guard.py verify "artifact/Payload/Gradal.app/Info.plist" iPhone
           cd artifact
-          got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/Gradal.app/Info.plist)
-          test "$got" = "$GRADAL_BUILD"
           /usr/bin/zip -qry Gradal-unsigned.ipa Payload
           shasum -a 256 Gradal-unsigned.ipa > Gradal-unsigned.ipa.sha256
 
@@ -174,6 +165,13 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag against the versions and the last Release
+        run: python3 ci/version_guard.py release "${{ github.ref_name }}"
+
       - name: Download IPA artifact
         uses: actions/download-artifact@v4
         with:
@@ -183,6 +181,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          overwrite_files: false      # a published file is never replaced
           files: |
             artifact/Gradal-unsigned.ipa
             artifact/Gradal-unsigned.ipa.sha256

@@ -19,6 +19,23 @@ val copyLayout by tasks.registering(Copy::class) {
     into(layoutAssets)
 }
 
+// versionCode grows by itself: the base below plus the number of commits, so new content always gets a new number.
+// versionName is raised by hand when features or fixes change.
+fun gitText(vararg args: String): String? = runCatching {
+    providers.exec {
+        workingDir(rootDir)
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+}.getOrNull()
+val commitCount = gitText("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 0
+
+// A release APK is built from committed code only: uncommitted changes would share the last build's number.
+if (gradle.startParameter.taskNames.any { it.contains("Release") }) {
+    require(commitCount > 0) { "The Git history is needed to number a release build." }
+    require(gitText("status", "--porcelain", "--untracked-files=no") == "") { "Commit the changes first, then build the release APK." }
+}
+
 android {
     namespace = "com.ibnkabed.gradal"
     compileSdk = 36
@@ -27,7 +44,7 @@ android {
         applicationId = "com.ibnkabed.gradal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
+        versionCode = 3 + commitCount     // the base is never lowered
         versionName = "2.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

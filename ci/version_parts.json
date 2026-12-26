@@ -1,0 +1,14 @@
+{
+  "iPhone": {
+    "version": [
+      ["ios/Gradal/Info.plist", "CFBundleShortVersionString</key>\\s*<string>([^<]+)"]
+    ],
+    "paths": ["ios/Gradal", "shared"]
+  },
+  "Android": {
+    "version": [
+      ["android/app/build.gradle.kts", "versionName = \"([^\"]+)\""]
+    ],
+    "paths": ["android/app/src", "android/app/build.gradle.kts", "shared"]
+  }
+}
