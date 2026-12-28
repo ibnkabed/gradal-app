@@ -40,6 +40,7 @@ struct NextLessonView: View {
             section("متابعة فردية حسب المهارة", groups.filter { $0.mistake.isEmpty && !$0.classWide }, quiz)
             section("حسب الخطأ المتكرر", groups.filter { !$0.mistake.isEmpty }, quiz)
         }
+        .themedPage()
         .navigationTitle("الحصة القادمة")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -133,6 +134,7 @@ struct LessonView: View {
                 editor(binding, quiz)
             }
         }
+        .themedPage()
         .navigationTitle(group.mistake.isEmpty ? group.skill : "خطأ متكرر")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $shared) { ShareSheet(items: [$0.url]) }

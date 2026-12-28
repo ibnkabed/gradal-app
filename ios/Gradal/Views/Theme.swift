@@ -274,3 +274,10 @@ struct ClassChips: View {
         }
     }
 }
+
+extension View {
+    /// The app's own page colour behind a system list or form.
+    func themedPage() -> some View {
+        scrollContentBackground(.hidden).background(Theme.page.ignoresSafeArea())
+    }
+}

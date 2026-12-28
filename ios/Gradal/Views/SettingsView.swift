@@ -49,8 +49,7 @@ struct SettingsView: View {
                     case .about: aboutPart
                     }
                 }
-                .scrollContentBackground(.hidden)
-                .background(Theme.page.ignoresSafeArea())
+                .themedPage()
                 .navigationTitle(title(page))
                 .navigationBarTitleDisplayMode(.inline)
                 .fileImporter(isPresented: $restoring, allowedContentTypes: [.zip]) { result in

@@ -114,6 +114,7 @@ struct SkillsView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("المهارات التي تحتاج إلى تعزيز")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -218,6 +219,7 @@ struct PriorityView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("أولوية المتابعة")
         .navigationBarTitleDisplayMode(.inline)
     }

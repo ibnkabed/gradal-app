@@ -261,6 +261,7 @@ private struct AddStudentView: View {
                     Text(error).foregroundColor(.red)
                 }
             }
+            .themedPage()
             .navigationTitle("أضف طالبًا")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -296,6 +297,7 @@ private struct PasteNamesView: View {
                     TextEditor(text: $text).frame(minHeight: 260)
                 }
             }
+            .themedPage()
             .navigationTitle("الصق الأسماء")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

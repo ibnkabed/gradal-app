@@ -45,6 +45,7 @@ struct ScanReviewView: View {
                     .foregroundColor(.secondary)
             }
         }
+        .themedPage()
         .navigationTitle("مراجعة الورقة")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

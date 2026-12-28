@@ -116,7 +116,6 @@ fun QuizDetailScreen(app: AppState, quizId: String) {
     val counted = store.countedScans(quiz)
     val percents = counted.map { val (e, p) = store.grade(it, quiz); percentOf(e, p) }
     val classes = quiz.classIds.filter { store.className(it).isNotEmpty() }
-    val report = if (part == "reports") store.gradeReport(quiz) else null
     val pdf = "application/pdf"; val excel = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     fun file(then: (java.io.File) -> Unit, make: () -> java.io.File) {
@@ -172,9 +171,10 @@ fun QuizDetailScreen(app: AppState, quizId: String) {
                     }
                 }
                 "reports" -> item {
+                    val report = store.gradeReport(quiz)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Chips(ReportKind.entries.filter { it != ReportKind.SECTIONS || report!!.sections.isNotEmpty() }.map { it to it.title }, kind) { kind = it }
-                        ReportTable(report!!, kind)
+                        Chips(ReportKind.entries.filter { it != ReportKind.SECTIONS || report.sections.isNotEmpty() }.map { it to it.title }, kind) { kind = it }
+                        ReportTable(report, kind)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             BigButton("PDF", modifier = Modifier.weight(1f), quiet = true) { file({ share(context, it, pdf, kind.title) }) { store.reportFile(quiz, kind, true) } }
                             BigButton("Excel", modifier = Modifier.weight(1f), quiet = true) { file({ share(context, it, excel, kind.title) }) { store.reportFile(quiz, kind, false) } }

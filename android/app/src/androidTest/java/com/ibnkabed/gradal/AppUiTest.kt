@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.CompositionLocalProvider
@@ -99,7 +100,20 @@ class AppUiTest {
 
     private fun shotDir() = File(ctx.getExternalFilesDir(null), "uitest").apply { mkdirs() }
 
+    /** On a busy machine the emulator's home screen may stop answering, and Android puts its window over the app. */
+    private fun putAwaySystemErrors() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val end = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < end) {
+            val button = automation.rootInActiveWindow?.let { root -> listOf("android:id/aerr_wait", "android:id/aerr_close").firstNotNullOfOrNull { root.findAccessibilityNodeInfosByViewId(it).firstOrNull() } } ?: return
+            button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            Thread.sleep(500)
+        }
+        throw AssertionError("An Android error window stays over the app")
+    }
+
     private fun shot(name: String) {
+        putAwaySystemErrors()
         rule.waitForIdle(); Thread.sleep(600)
         val bmp = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
         File(shotDir(), "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -110,6 +124,7 @@ class AppUiTest {
     private fun waitFor(text: String, timeout: Long = 15_000) = rule.waitUntil(timeout) { rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
     private fun tap(text: String, substring: Boolean = false) {
+        putAwaySystemErrors()
         val m = hasText(text, substring = substring) and hasClickAction()
         val seen = runCatching { rule.waitUntil(3_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() } }.isSuccess
         if (!seen) runCatching { rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m) }
@@ -425,8 +440,11 @@ class AppUiTest {
         scenario.onActivity { a -> a.setContent { GradalTheme { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             PaperScannerContent(app, scan) { m, _ -> Image(shown.asImageBitmap(), null, m, contentScale = ContentScale.Fit) }
         } } } }
+        // an answer sheet is not taken for a question paper, and neither is another test's question paper
         val other = quizFor("ar", 20)
         frame(render(AnswerSheetPDF.make(other, emptyList(), store.settings, store.layout!!, false, null)))
+        assertEquals(null, scan.seen)
+        frame(render(GradedPaperPDF.make(quiz, paper, store.settings, store.paperLayout!!, 9999, null)!!.pdf))
         assertEquals("هذه ورقة اختبار آخر", scan.status)
         // the last page first; two frames that agree take it, a third holds
         frame(shown); assertTrue(scan.pages.isEmpty()); frame(shown); frame(shown)

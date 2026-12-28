@@ -483,6 +483,7 @@ struct ItemAnalysisView: View {
                     .padding(.vertical, 2)
                 }
             }
+            .themedPage()
             .navigationTitle("تحليل الأسئلة")
         } else {
             Text("حُذف هذا الاختبار.")

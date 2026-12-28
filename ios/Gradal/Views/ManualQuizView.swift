@@ -93,6 +93,7 @@ struct ManualQuizView: View {
                     Section { Text(error).foregroundColor(.red) }
                 }
             }
+            .themedPage()
             .navigationTitle(quizId == nil ? "اختبار بمفتاح جاهز" : "تعديل المفتاح")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

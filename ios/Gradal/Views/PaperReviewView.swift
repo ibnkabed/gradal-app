@@ -19,6 +19,7 @@ struct PaperReviewView: View {
                 Text("المسودة غير موجودة.").foregroundColor(.secondary)
             }
         }
+        .themedPage()
         .navigationTitle(paper?.quizId == nil ? "راجع الأسئلة" : "تعديل الأسئلة")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if paper == nil { paper = store.paper(paperId) } }

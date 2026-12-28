@@ -29,8 +29,8 @@ for both directions. The reader (`ios/Gradal/OMR/SheetReader.swift`) is a line-b
 
 ## The question paper that grades itself
 
-`shared/paper-layout.json` holds its frame: the same markers, orientation mark and barcode as the answer sheet, with the
-text column (x 22–188 mm) between them. The student fills the bubble beside an option on the question paper itself.
+`shared/paper-layout.json` holds its frame: four markers, an orientation mark and a barcode of the same kind as the answer
+sheet's, at places of their own (so neither paper is taken for the other), and the text column (x 22–188 mm) between them. The student fills the bubble beside an option on the question paper itself.
 `ios/Gradal/Paper/GradedPaperPDF.swift` and `android/.../GradedPaper.kt` draw it, each in its phone's own font, so the
 places differ between phones and are **stored in the quiz**: `paperSheets`, at most four, the current one last. A saved
 quiz whose bubbles moved gets a new layout with a code of its own (never the quiz's code, which is the answer sheet's);
