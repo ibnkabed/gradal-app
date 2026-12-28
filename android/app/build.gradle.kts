@@ -45,7 +45,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 3 + commitCount     // the base is never lowered
-        versionName = "3.0"
+        versionName = "3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

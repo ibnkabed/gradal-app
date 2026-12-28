@@ -4,6 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -25,13 +33,15 @@ data class ResultCard(val quizName: String, val name: String, val known: Boolean
 data class PrintItem(val kind: String, val classId: String?, val title: String, val note: String = "") { val id get() = if (classId != null) "class-$classId" else kind }
 
 /**
- * Everything Gradal keeps, in the app's own files: store.json, books/<id>.pdf, scans/<id>.jpg and prints/<quizId>/ —
+ * Everything Gradal keeps, in the app's own files: store.json, books/<id>.pdf, texts/<bookId>-p<page>.txt (a page
+ * Gemini transcribed, kept because reading it costs a call), scans/<id>.jpg and prints/<quizId>/ —
  * the same layout and store.json shape as the iPhone app (ios/Gradal/Model/Store.swift), so a backup restores on either.
  */
 class Store(private val context: Context, val folder: File = File(context.filesDir, "Gradal")) {
     private val images get() = File(folder, "scans")
     private val booksDir get() = File(folder, "books")
     private val prints get() = File(folder, "prints")
+    private val textsDir get() = File(folder, "texts")
 
     var classes = mutableListOf<SchoolClass>(); private set
     var students = mutableListOf<Student>(); private set
@@ -44,6 +54,9 @@ class Store(private val context: Context, val folder: File = File(context.filesD
 
     var version by mutableIntStateOf(0); private set
 
+    /** What the teacher must know about their data (a damaged file, a save that failed), until they close it. */
+    var notice by mutableStateOf<String?>(null)
+
     val layout: SheetLayouts? = runCatching { SheetLayouts(JSONObject(context.assets.open("sheet-layouts.json").use { it.readBytes().toString(Charsets.UTF_8) })) }.getOrNull()
 
     /** The frame of the self-grading question paper. */
@@ -55,12 +68,25 @@ class Store(private val context: Context, val folder: File = File(context.filesD
     }
 
     private fun load() {
-        listOf(folder, images, booksDir, prints).forEach { it.mkdirs() }
-        val o = runCatching { JSONObject(File(folder, "store.json").readText()) }.getOrNull() ?: JSONObject()
+        finishRestore()
+        listOf(folder, images, booksDir, prints, textsDir).forEach { it.mkdirs() }
+        booksDir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }      // a copy that was cut short
+        val f = File(folder, "store.json")
+        val read = if (f.exists()) runCatching { JSONObject(f.readText()) }.getOrNull() else JSONObject()
+        val o = read ?: JSONObject()
         fun <T> list(key: String, f: (JSONObject) -> T) = (o.optJSONArray(key)?.objects() ?: emptyList()).mapNotNull { runCatching { f(it) }.getOrNull() }.toMutableList()
         classes = list("classes", SchoolClass::from); students = list("students", Student::from); quizzes = list("quizzes", Quiz::from)
         scans = list("scans", Scan::from); papers = list("papers", Paper::from); books = list("books", Book::from); lessons = list("lessons", Lesson::from)
         settings = Settings.from(o.optJSONObject("settings"))
+        // a file that cannot be read whole is kept beside the new one, never written over
+        val lists = mapOf("classes" to classes, "students" to students, "quizzes" to quizzes, "scans" to scans, "papers" to papers, "books" to books, "lessons" to lessons)
+        if (read == null || lists.any { (key, list) -> list.size < (o.optJSONArray(key)?.length() ?: 0) }) {
+            val kept = File(folder, "store-damaged-${System.currentTimeMillis()}.json")
+            val saved = if (read == null) f.renameTo(kept) else runCatching { f.copyTo(kept) }.isSuccess
+            notice = "ملف بياناتك تالف" + (if (read == null) "، فبدأ التطبيق ببيانات فارغة." else " في جزء منه، فلم يُقرأ ذلك الجزء.") +
+                (if (saved) " وبقيت نسخة من الملف التالف في الجوال." else "") + " إن كانت عندك نسخة احتياطية فاستعدها من «الإعدادات»."
+            if (read != null && saved) save()      // told once
+        }
         upgradeSheets()
         version++
     }
@@ -90,8 +116,12 @@ class Store(private val context: Context, val folder: File = File(context.filesD
             .put("papers", JSONArray(papers.map { it.json() })).put("books", JSONArray(books.map { it.json() }))
             .put("lessons", JSONArray(lessons.map { it.json() })).put("settings", settings.json())
         val tmp = File(folder, "store.json.tmp")
-        tmp.writeText(o.toString())
-        tmp.renameTo(File(folder, "store.json"))
+        try {
+            FileOutputStream(tmp).use { it.write(o.toString().toByteArray()); it.fd.sync() }
+            Files.move(tmp.toPath(), File(folder, "store.json").toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            notice = "تعذّر حفظ بياناتك في الجوال. تحقق من المساحة الفارغة، ثم أعد ما فعلته."
+        }
         version++
     }
 
@@ -282,18 +312,66 @@ class Store(private val context: Context, val folder: File = File(context.filesD
 
     // books
 
-    fun addBook(uri: Uri, displayName: String): Book {
-        val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw StoreError("تعذّر فتح الملف")
-        if (data.size < 5 || String(data, 0, 5) != "%PDF-") throw StoreError("الملف ليس PDF")
-        val id = MessageDigest.getInstance("SHA-256").digest(data).take(8).joinToString("") { "%02x".format(it) }
-        books.firstOrNull { it.id == id }?.let { return it }
-        bookFile(id).writeBytes(data)
-        val pages = BookText.pageCount(bookFile(id))
-        if (pages <= 0) { bookFile(id).delete(); throw StoreError("تعذّر فتح ملف PDF") }
-        val book = Book(id, displayName.removeSuffix(".pdf").removeSuffix(".PDF"), pages, data.size, stamp())
-        books += book; save()
-        return book
+    /**
+     * Copies the whole PDF in, whatever its size (a school book reaches 300 MB): piece by piece to the disk, never in
+     * memory. `progress` gets the percent.
+     */
+    suspend fun addBook(uri: Uri, displayName: String, progress: (Int) -> Unit = {}): Book {
+        val tmp = File(booksDir, "${newId()}.tmp")
+        try {
+            val (id, pages) = withContext(Dispatchers.IO) {
+                val id = copyBook(uri, tmp, progress)
+                id to if (books.any { it.id == id }) 0 else runCatching { BookText.pageCount(tmp) }.getOrDefault(0)
+            }
+            books.firstOrNull { it.id == id }?.let { return it }
+            if (pages <= 0) throw StoreError("تعذّر فتح ملف PDF: قد يكون تالفًا أو محميًا بكلمة مرور")
+            val size = tmp.length()
+            if (!tmp.renameTo(bookFile(id))) throw StoreError("تعذّر حفظ الكتاب في الجوال")
+            val book = Book(id, displayName.removeSuffix(".pdf").removeSuffix(".PDF"), pages, size.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), stamp())
+            books += book; save()
+            return book
+        } finally { tmp.delete() }
     }
+
+    /** The PDF in `out`; returns the book's id, from its SHA-256. */
+    private fun copyBook(uri: Uri, out: File, progress: (Int) -> Unit): String {
+        val total = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
+        }.getOrNull() ?: 0L
+        if (total > 0 && total > folder.usableSpace) throw StoreError(NO_SPACE)
+        val sha = MessageDigest.getInstance("SHA-256")
+        val input = try { context.contentResolver.openInputStream(uri) } catch (e: Exception) { null } ?: throw StoreError("تعذّر فتح الملف")
+        try {
+            input.use {
+                out.outputStream().use { to ->
+                    val piece = ByteArray(256 * 1024)
+                    var done = 0L; var shown = -1
+                    while (true) {
+                        val n = input.read(piece)
+                        if (n < 0) break
+                        if (done == 0L && (n < 5 || String(piece, 0, 5, Charsets.ISO_8859_1) != "%PDF-")) throw StoreError("الملف ليس PDF")
+                        sha.update(piece, 0, n); to.write(piece, 0, n); done += n
+                        val percent = if (total > 0) (done * 100 / total).toInt().coerceAtMost(100) else 0
+                        if (percent != shown) { shown = percent; progress(percent) }
+                    }
+                    if (done == 0L) throw StoreError("الملف فارغ")
+                }
+            }
+        } catch (e: IOException) { throw StoreError(if (folder.usableSpace < 20_000_000) NO_SPACE else "انقطعت قراءة الملف. نزّله في الجوال أولًا ثم أضفه.") }
+        return sha.digest().take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    fun deleteBook(id: String) {
+        textsDir.listFiles { f -> f.name.startsWith("$id-p") }?.forEach { it.delete() }
+        books.removeAll { it.id == id }
+        bookFile(id).delete()
+        save()
+    }
+
+    private fun pageFile(bookId: String, page: Int) = File(textsDir, "$bookId-p$page.txt")
+    /** A page Gemini transcribed, kept for every test that has it. */
+    fun pageText(bookId: String, page: Int): String? = pageFile(bookId, page).takeIf { it.exists() }?.readText()
+    fun savePageText(bookId: String, page: Int, text: String) { if (books.any { it.id == bookId }) pageFile(bookId, page).writeText(text) }
 
     // students
 
@@ -494,29 +572,70 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         return File(outDir(), "${safe(quiz.name, "Papers")} (${quiz.code}) — ${if (quiz.isArabic) "الأوراق المصححة" else "Graded papers"}.pdf").apply { writeBytes(data) }
     }
 
-    // backup: one zip of the folder (prints are a cache and stay out)
+    // backup: one zip of the folder, written and read piece by piece: the books in it are large
+    // (prints are a cache and stay out)
 
-    fun exportBackup(): File {
+    suspend fun exportBackup(dir: File = File(context.cacheDir, "out/backup")): File {
         save()
-        val out = File(outDir(), "Gradal-backup-${java.time.LocalDate.now()}.zip")
-        ZipOutputStream(out.outputStream()).use { zip ->
-            folder.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") && !it.relativeTo(folder).path.startsWith("prints") }.forEach { f ->
-                zip.putNextEntry(ZipEntry(f.relativeTo(folder).invariantSeparatorsPath)); f.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
-            }
+        return withContext(Dispatchers.IO) {
+            dir.deleteRecursively(); dir.mkdirs()
+            val out = File(dir, "Gradal-backup-${java.time.LocalDate.now()}.zip")
+            try {
+                ZipOutputStream(out.outputStream().buffered()).use { zip ->
+                    zip.setLevel(1)       // a PDF is compressed already
+                    folder.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") && !it.relativeTo(folder).path.startsWith("prints") }.forEach { f ->
+                        zip.putNextEntry(ZipEntry(f.relativeTo(folder).invariantSeparatorsPath)); f.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
+                    }
+                }
+            } catch (e: IOException) { out.delete(); throw StoreError(NO_SPACE) }
+            out
         }
-        return out
     }
 
-    fun restoreBackup(uri: Uri) {
-        val entries = HashMap<String, ByteArray>()
-        context.contentResolver.openInputStream(uri)?.use { input -> ZipInputStream(input).use { z ->
-            while (true) { val e = z.nextEntry ?: break; val name = e.name.trimStart('/'); if (!e.isDirectory && ".." !in name && '\\' !in name) entries[name] = z.readBytes() }
-        } }
-        val storeJson = entries["store.json"] ?: throw StoreError("هذا الملف ليس نسخة احتياطية من Gradal")
-        runCatching { JSONObject(String(storeJson)) }.getOrElse { throw StoreError("هذا الملف ليس نسخة احتياطية من Gradal") }
-        folder.deleteRecursively()
-        listOf(folder, images, booksDir, prints).forEach { it.mkdirs() }
-        entries.forEach { (name, data) -> File(folder, name).apply { parentFile?.mkdirs() }.writeBytes(data) }
+    private val staging get() = File(folder.parentFile, folder.name + "-restore")
+    private val previous get() = File(folder.parentFile, folder.name + "-old")
+
+    /** Replaces everything with a backup's content: all of it is written and checked first, and only then swapped in. */
+    suspend fun restoreBackup(uri: Uri) {
+        withContext(Dispatchers.IO) {
+            staging.deleteRecursively()
+            try {
+                unpack(uri)
+                val o = runCatching { JSONObject(File(staging, "store.json").readText()) }.getOrNull()
+                if (o?.optJSONArray("quizzes") == null) throw StoreError("هذا الملف ليس نسخة احتياطية من Gradal")
+            } catch (e: StoreError) { staging.deleteRecursively(); throw e }
+            catch (e: Exception) { staging.deleteRecursively(); throw StoreError("تعذّرت استعادة النسخة الاحتياطية، وبقيت بياناتك كما كانت") }
+        }
+        previous.deleteRecursively()
+        if (!folder.renameTo(previous) || !staging.renameTo(folder)) {
+            if (!folder.exists()) previous.renameTo(folder)
+            staging.deleteRecursively()
+            throw StoreError("تعذّرت استعادة النسخة الاحتياطية، وبقيت بياناتك كما كانت")
+        }
         load()
     }
+
+    private fun unpack(uri: Uri) {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("no input")
+        ZipInputStream(input.buffered()).use { zip ->
+            while (true) {
+                val e = zip.nextEntry ?: break
+                val name = e.name.removePrefix("Gradal/")
+                if (e.isDirectory || name.startsWith("prints/")) continue
+                if (name.startsWith("/") || "\\" in name || name.split("/").any { it.isEmpty() || it == "." || it == ".." }) throw StoreError("هذا الملف ليس نسخة احتياطية من Gradal")
+                val out = File(staging, name)
+                out.parentFile?.mkdirs()
+                out.outputStream().use { zip.copyTo(it) }
+            }
+        }
+    }
+
+    /** After a restore, or one the phone cut short: the data folder is always a whole one. */
+    private fun finishRestore() {
+        if (!folder.exists() && previous.exists()) previous.renameTo(folder)
+        previous.deleteRecursively()
+        staging.deleteRecursively()
+    }
+
+    private companion object { const val NO_SPACE = "لا تكفي المساحة الفارغة في الجوال" }
 }

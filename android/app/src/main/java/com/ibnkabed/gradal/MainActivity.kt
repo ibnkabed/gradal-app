@@ -50,6 +50,10 @@ class AppState(val store: Store, val ai: Ai) {
     /** Outlives the screens: a lesson being written is kept when the teacher leaves its screen. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val writingLessons = mutableStateListOf<String>()
+    /** The percent of a book being added, or null. */
+    var adding by mutableStateOf<Int?>(null)
+    /** A backup is being written or restored: the books in it are large. */
+    var savingBackup by mutableStateOf(false)
     /** The part of each test's page last open. */
     val quizPart = HashMap<String, String>()
     fun open(route: String) { stack += route }
@@ -75,6 +79,8 @@ class MainActivity : ComponentActivity() {
 fun Root(app: AppState) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val top = app.stack.lastOrNull()
+    app.store.notice?.let { AlertDialog(onDismissRequest = { app.store.notice = null }, title = { Text("بياناتك") }, text = { Text(it) },
+        confirmButton = { TextButton({ app.store.notice = null }) { Text("حسنًا") } }) }
     if (top != null) {
         BackHandler { app.back() }
         Surface(Modifier.fillMaxSize()) { Route(app, top) }
@@ -214,6 +220,11 @@ fun SettingsPage(app: AppState, page: String) {
     var backupMessage by remember { mutableStateOf<String?>(null) }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
+    fun backup(what: String, work: suspend () -> String?) {
+        if (app.savingBackup) return
+        app.savingBackup = true; backupMessage = what
+        app.scope.launch { backupMessage = try { work() } catch (e: Exception) { e.message }; app.savingBackup = false }
+    }
     val pickLogo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@rememberLauncherForActivityResult
@@ -277,10 +288,11 @@ fun SettingsPage(app: AppState, page: String) {
         }
         if (page == "backup") item {
             Panel {
-                TextButton({ try { share(context, store.exportBackup(), "application/zip", "انسخ بياناتك احتياطًا") } catch (e: Exception) { backupMessage = e.message } }) {
+                TextButton({ backup("تُجهَّز النسخة الاحتياطية…") { share(context, store.exportBackup(), "application/zip", "انسخ بياناتك احتياطًا"); null } }, enabled = !app.savingBackup) {
                     Icon(Icons.Filled.Backup, null); Spacer(Modifier.width(6.dp)); Text("انسخ بياناتك احتياطًا")
                 }
-                TextButton({ restore.launch(arrayOf("application/zip", "application/octet-stream")) }) { Icon(Icons.Filled.Restore, null); Spacer(Modifier.width(6.dp)); Text("استعد نسخة احتياطية") }
+                TextButton({ restore.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !app.savingBackup) { Icon(Icons.Filled.Restore, null); Spacer(Modifier.width(6.dp)); Text("استعد نسخة احتياطية") }
+                if (app.savingBackup) LinearProgressIndicator(Modifier.fillMaxWidth())
                 backupMessage?.let { Text(it, fontSize = 14.sp) }
                 Footer("كل بياناتك في هذا الجوال وحده: الكتب والاختبارات والطلاب والأوراق الممسوحة. احفظ نسخة في مكان آمن من حين لآخر.")
             }
@@ -300,7 +312,7 @@ fun SettingsPage(app: AppState, page: String) {
 
     restoreUri?.let { uri ->
         AlertDialog(onDismissRequest = { restoreUri = null }, title = { Text("تحل النسخة الاحتياطية محل كل بياناتك الحالية؟") },
-            confirmButton = { TextButton({ backupMessage = try { store.restoreBackup(uri); "استُعيدت النسخة الاحتياطية." } catch (e: Exception) { e.message }; restoreUri = null }) { Text("استعدها", color = Red) } },
+            confirmButton = { TextButton({ restoreUri = null; backup("تُستعاد النسخة الاحتياطية…") { store.restoreBackup(uri); "استُعيدت النسخة الاحتياطية." } }) { Text("استعدها", color = Red) } },
             dismissButton = { TextButton({ restoreUri = null }) { Text("إلغاء") } })
     }
 }

@@ -221,12 +221,13 @@ data class PaperRequest(
     }
 }
 
-data class Paper(val id: String = newId(), val createdAt: String, val request: PaperRequest, val questions: List<Question>, val providers: List<String>, val quizId: String? = null) {
+data class Paper(val id: String = newId(), val createdAt: String, val request: PaperRequest, val questions: List<Question>, val providers: List<String>, val quizId: String? = null,
+    val note: String? = null) {      // what the teacher must know of the writing: pages that could not be read
     fun json() = JSONObject().put("id", id).put("createdAt", createdAt).put("request", request.json()).put("questions", JSONArray(questions.map { it.json() }))
-        .put("providers", JSONArray(providers)).apply { quizId?.let { put("quizId", it) } }
+        .put("providers", JSONArray(providers)).apply { quizId?.let { put("quizId", it) }; note?.let { put("note", it) } }
     companion object {
         fun from(o: JSONObject) = Paper(o.getString("id"), o.optString("createdAt"), PaperRequest.from(o.getJSONObject("request")),
-            o.optJSONArray("questions")?.objects()?.map { Question.from(it) } ?: emptyList(), o.strings("providers"), o.str("quizId"))
+            o.optJSONArray("questions")?.objects()?.map { Question.from(it) } ?: emptyList(), o.strings("providers"), o.str("quizId"), o.str("note"))
     }
 }
 

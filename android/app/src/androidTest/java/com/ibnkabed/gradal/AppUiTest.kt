@@ -29,9 +29,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -87,7 +91,13 @@ class AppUiTest {
             repeat(tf) { val i = written++; qs.put(JSONObject().put("type", "tf").put("text", "تصنع النبتة غذاءها في الأوراق ($i)").put("answer", i % 2 == 0).put("skill", skills[i % 3])) }
             return JSONObject().put("questions", qs).toString() to "gemini"
         }
-        override suspend fun gemini(file: ByteArray, mime: String, prompt: String, missing: String) = ""
+        var pagesRead = 0; var biggestCall = 0; var gate: CompletableDeferred<Unit>? = null; var noGemini = false
+        override suspend fun gemini(files: List<ByteArray>, mime: String, prompt: String, missing: String): String {
+            if (noGemini) throw AIError(missing)
+            gate?.await()
+            pagesRead += files.size; biggestCall = maxOf(biggestCall, files.sumOf { it.size })
+            return files.joinToString("\n") { "[[page]]\nA page read from its image: plants make their food by photosynthesis, using light, water and air." }
+        }
     }
 
     @Before fun open() {
@@ -149,6 +159,8 @@ class AppUiTest {
         rule.waitForIdle()
     }
     private fun main(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    private fun <T> onMain(f: suspend () -> T): T = runBlocking(Dispatchers.Main) { f() }
 
     /** A PDF page as a picture at 8 px/mm. */
     private fun render(pdf: ByteArray, page: Int = 0): Bitmap {
@@ -332,7 +344,7 @@ class AppUiTest {
             }
             pdf.outputStream().use { writeTo(it) }; close()
         }
-        main { store.addBook(Uri.fromFile(pdf), "Science.pdf") }
+        onMain { store.addBook(Uri.fromFile(pdf), "Science.pdf") }
         tapIcon("اختبار جديد"); tap("من كتاب")
         tap("Science"); shot("10-new-from-book")
         field("اسم الاختبار", "اختبار الفصل الأول"); field("المادة", "العلوم")
@@ -477,5 +489,75 @@ class AppUiTest {
         tap("رأس الورقة"); shot("14c-settings-header"); main { app.back() }
         tap("النسخ الاحتياطي"); shot("14d-settings-backup"); main { app.back() }
         tap("عن التطبيق"); waitFor("Gradal على GitHub"); shot("15-settings-about"); main { app.back() }
+    }
+
+    /**
+     * A school book as its publisher offers it: 300 MB, far more than the app's memory. It is kept whole, only the
+     * chosen pages are read, only those without text go to Gemini and never twice, and a backup carries it all.
+     */
+    @Test fun test5_LargeBook() {
+        val file = File(ctx.cacheDir, "Large.pdf").also { LargePdf.write(it, pages = 200, imageBytes = 1_500_000) }
+        val size = file.length()
+        val times = StringBuilder("heap ${Runtime.getRuntime().maxMemory() / 1_000_000} MB, book ${size / 1_000_000} MB\n")
+        fun <T> timed(what: String, f: () -> T): T { val t = System.currentTimeMillis(); return f().also { times.append("$what: ${(System.currentTimeMillis() - t) / 1000.0} s\n") } }
+        assertTrue("larger than the memory", size > 290_000_000 && size > Runtime.getRuntime().maxMemory())
+        var percent = 0
+        val book = timed("add") { onMain { store.addBook(Uri.fromFile(file), "Large.pdf") { percent = it } } }
+        file.delete()
+        assertEquals(200, book.pages); assertEquals(size, store.bookFile(book.id).length())
+
+        // pages divisible by 3 have text, the others are drawn
+        tapIcon("اختبار جديد"); tap("من كتاب"); tap("Large")
+        fun page(label: String, value: String) {
+            val m = hasSetTextAction() and hasText(label)
+            if (rule.onAllNodes(m).fetchSemanticsNodes().isEmpty()) rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m)
+            rule.onNode(m).performTextReplacement(value)
+        }
+        page("من", "120"); page("إلى", "131"); shot("30-large-book")
+        field("اسم الاختبار", "اختبار الكتاب الكبير"); field("المادة", "العلوم")
+        tap("التالي"); waitFor("أقسام الورقة"); tap("التالي"); waitFor("كيف يجيب الطلاب؟")
+        val gate = CompletableDeferred<Unit>().also { fake.gate = it }
+        tap("اكتب الأسئلة")
+        rule.waitUntil(60_000) { runCatching { rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("يقرأ Gemini الصفحات المصوّرة: 121–122، 124–125", substring = true)) }.isSuccess }
+        shot("31-reading-pages")
+        gate.complete(Unit)
+        waitFor("راجع الأسئلة", 60_000)
+        assertEquals("only the chosen pages without text", 8, fake.pagesRead)
+        assertTrue("a small request: ${fake.biggestCall}", fake.biggestCall < 8_000_000)
+        val request = store.papers.last().request
+        assertEquals(120 to 131, request.pageFrom to request.pageTo); assertEquals(null, store.papers.last().note)
+        main { app.stack.clear() }
+
+        fun write(from: Int, to: Int) = onMain { ExamMaker.write(request.copy(pageFrom = from, pageTo = to), store, fake) {} }
+        timed("second test") { write(125, 134) }
+        assertEquals("a page is never read twice", 8 + 2, fake.pagesRead)
+        // Gemini not linked: a test from the rest with a note, or none when most of the pages are missing
+        fake.noGemini = true
+        val part = write(3, 4)
+        assertTrue(part.note!!, "مقروء: 4." in part.note!!)
+        assertTrue(runCatching { write(1, 5) }.exceptionOrNull() is AIError)
+        main { store.saveDraft(Paper("noted", stamp(), request, part.questions, part.providers, note = part.note)); app.open("draft/noted") }
+        waitFor("لم تدخل في هذه الأسئلة"); shot("32-missing-pages"); main { app.stack.clear() }
+
+        val backup = timed("backup") { onMain { store.exportBackup() } }
+        onMain { store.deleteBook(book.id) }
+        assertTrue(!store.bookFile(book.id).exists() && store.pageText(book.id, 121) == null)
+        timed("restore") { onMain { store.restoreBackup(Uri.fromFile(backup)) } }
+        assertEquals(size, store.bookFile(book.id).length()); assertNotNull(store.pageText(book.id, 121)); assertNotNull(store.paper("noted"))
+
+        // a broken backup changes nothing
+        val broken = File(ctx.cacheDir, "broken.zip").apply { outputStream().use { o -> backup.inputStream().use { i -> o.write(ByteArray(5_000_000).also { i.read(it) }) } } }
+        assertTrue(runCatching { onMain { store.restoreBackup(Uri.fromFile(broken)) } }.isFailure)
+        assertEquals(size, store.bookFile(book.id).length()); assertNotNull(store.paper("noted")); assertEquals(null, store.notice)
+        backup.delete(); broken.delete()
+
+        // deleting asks first
+        tapIcon("اختبار جديد"); tap("من كتاب"); tap("Large"); tap("احذف الكتاب"); waitFor("تبقى اختباراتك"); shot("33-delete-book")
+        assertTrue(store.bookFile(book.id).exists())
+        tap("احذفه")
+        assertTrue(store.books.none { it.id == book.id } && !store.bookFile(book.id).exists())
+        main { app.stack.clear() }
+        assertTrue(percent in 0..100)
+        File(shotDir(), "large-book.txt").writeText(times.toString())
     }
 }

@@ -50,6 +50,7 @@ jobs:
           target: google_apis
           profile: pixel_7
           disable-animations: true
+          disk-size: 8000M
           working-directory: android
           script: |
             adb shell settings put system screen_off_timeout 1800000

@@ -358,10 +358,17 @@ fun NewFromBookScreen(app: AppState) {
     var error by remember { mutableStateOf<String?>(null) }
     var answerWay by remember { mutableStateOf(AnswerWay.BOTH) }
     var step by remember { mutableIntStateOf(1) }
+    var deleting by remember { mutableStateOf(false) }
     val book = store.books.firstOrNull { it.id == bookId }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
-        try { val b = store.addBook(uri, displayName(context, uri, "كتاب")); bookId = b.id; pageFrom = 1; pageTo = minOf(b.pages, 10) } catch (e: Exception) { error = e.message }
+        if (app.adding != null) return@rememberLauncherForActivityResult
+        error = null; app.adding = 0
+        app.scope.launch {      // a large book takes a while: it is added even when the teacher leaves the screen
+            try { val b = store.addBook(uri, displayName(context, uri, "كتاب")) { app.adding = it }; bookId = b.id; pageFrom = 1; pageTo = minOf(b.pages, 10) }
+            catch (e: Exception) { error = e.message }
+            finally { app.adding = null }
+        }
     }
     val ordinals = listOf("الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر")
 
@@ -385,14 +392,19 @@ fun NewFromBookScreen(app: AppState) {
         running = true
         scope.launch {
             try {
-                val (qs, providers) = ExamMaker.write(req, store.bookFile(b.id), app.ai) { line -> lines = lines + line }
-                val paper = Paper(createdAt = stamp(), request = req, questions = ExamMaker.assign(qs, req.parts), providers = providers)
+                val done = ExamMaker.write(req, store, app.ai) { line -> lines = lines + line }
+                val paper = Paper(createdAt = stamp(), request = req, questions = ExamMaker.assign(done.questions, req.parts), providers = done.providers, note = done.note)
                 store.saveDraft(paper)
                 app.replaceTop("draft/${paper.id}")
             } catch (e: Exception) { error = e.message }
             running = false
         }
     }
+
+    if (deleting && book != null) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("حذف «${book.name}» من التطبيق؟") },
+        text = { Text("تبقى اختباراتك التي كُتبت منه، ويبقى ملفك الأصلي كما هو.") },
+        confirmButton = { TextButton({ deleting = false; bookId = ""; store.deleteBook(book.id) }) { Text("احذفه", color = Red) } },
+        dismissButton = { TextButton({ deleting = false }) { Text("إلغاء") } })
 
     val previous = { error = null; if (step == 1) app.back() else step-- }
     androidx.activity.compose.BackHandler(running || step > 1) { if (!running) previous() }
@@ -405,7 +417,7 @@ fun NewFromBookScreen(app: AppState) {
                     if (app.ai.linked.isEmpty()) item { Text("اربط مزوّد ذكاء اصطناعي أولًا من «الإعدادات»: Gemini مجاني ويكفي.", color = Orange) }
                     item { CardTitle("من أي كتاب؟") }
                     items(store.books, key = { it.id }) { b -> WayRow(Icons.Filled.MenuBook, b.name, pagesWord(b.pages), b.id == bookId) { bookId = b.id; pageFrom = 1; pageTo = minOf(b.pages, 10) } }
-                    item { WayRow(Icons.Filled.Add, "أضف كتابًا PDF", "من ملفات الجوال") { pick.launch(arrayOf("application/pdf")) } }
+                    item { WayRow(Icons.Filled.Add, "أضف كتابًا PDF", app.adding?.let { "يُحفظ الكتاب كاملًا: $it٪" } ?: "من ملفات الجوال، مهما كان حجمه") { if (app.adding == null) pick.launch(arrayOf("application/pdf")) } }
                     if (book != null) item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             CardTitle("الصفحات")
@@ -413,7 +425,8 @@ fun NewFromBookScreen(app: AppState) {
                                 Field(if (pageFrom > 0) "$pageFrom" else "", "من", Modifier.weight(1f), number = true) { pageFrom = it.filter(Char::isDigit).take(4).toIntOrNull() ?: 0 }
                                 Field(if (pageTo > 0) "$pageTo" else "", "إلى", Modifier.weight(1f), number = true) { pageTo = it.filter(Char::isDigit).take(4).toIntOrNull() ?: 0 }
                             }
-                            Footer("في الكتاب ${pagesWord(book.pages)}. الأرقام كما في الملف نفسه، وثلاثون صفحة على الأكثر.")
+                            Footer("في الكتاب ${pagesWord(book.pages)}. الأرقام كما في الملف نفسه، وثلاثون صفحة على الأكثر. والكتاب محفوظ كاملًا، ولا يُرسل إلى الذكاء الاصطناعي إلا ما تختاره.")
+                            TextButton({ deleting = true }) { Text("احذف الكتاب", color = Red) }
                         }
                     }
                     item {
@@ -488,6 +501,7 @@ fun PaperReviewScreen(app: AppState, paperId: String) {
     Column(Modifier.fillMaxSize()) {
         Bar(if (p.quizId == null) "راجع الأسئلة" else "تعديل الأسئلة", app::back)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            p.note?.let { item { Text(it, color = Orange) } }
             item {
                 Panel {
                     OutlinedTextField(p.request.name, { paper = p.copy(request = p.request.copy(name = it)) }, label = { Text("اسم الاختبار") }, singleLine = true, modifier = Modifier.fillMaxWidth())
