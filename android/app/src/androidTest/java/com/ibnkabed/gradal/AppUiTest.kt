@@ -463,6 +463,7 @@ class AppUiTest {
         assertTrue(store.gradedPapersFile(quiz).length() > 10_000)
 
         // the same paper still in view is not the next student's; once it is taken away, the next one is read
+        frame(shown)        // the camera never stops: it still sees the paper when the teacher moves on
         main { scan.begin(students[1]) }
         frame(shown); frame(shown); assertTrue("the last paper is not read again", scan.pages.isEmpty())
         Thread.sleep(800); frame(Bitmap.createBitmap(1500, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) })
