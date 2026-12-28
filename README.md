@@ -44,13 +44,17 @@
 - **الحصة القادمة:** مجموعات جاهزة بحسب المهارة الضعيفة وبحسب الخطأ المتكرر. ولكل مجموعة، حين تطلب، نشاط من 10 دقائق وتمرينان واختبار متابعة من خمسة أسئلة، تعدّلها وتشاركها وتطبعها.
 - **بياناتك عندك:** كل شيء في جوالك، بلا حساب ولا خادم ولا اشتراك، مع نسخة احتياطية إلى «الملفات» أو iCloud.
 
-| ورقة الأسئلة | ورقة الإجابة | ورقة طالب بعد التصحيح |
-|---|---|---|
-| ![ورقة أسئلة عربية برأس الوزارة كتبها الذكاء الاصطناعي](docs/screenshots/paper-ar.png) | ![ورقة إجابة عربية برأس الوزارة والدوائر مظللة بالمفتاح](docs/screenshots/sheet-ar.png) | ![ورقة طالب مصححة: دائرة خضراء على الصحيح وحمراء على الخطأ ودرجة كل سؤال والدرجة الكلية](docs/screenshots/graded-ar.png) |
+| ورقة الأسئلة للتصحيح | ورقة الأسئلة | ورقة الإجابة | ورقة طالب بعد التصحيح |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/question-paper-ar.png" width="200" alt="ورقة فيها الأسئلة ودوائر الإجابة معًا، ظلّل الطالب إجاباته فيها"> | <img src="docs/screenshots/paper-ar.png" width="200" alt="ورقة أسئلة عربية برأس الوزارة"> | <img src="docs/screenshots/sheet-ar.png" width="200" alt="ورقة إجابة عربية برأس الوزارة والدوائر مظللة بالمفتاح"> | <img src="docs/screenshots/graded-ar.png" width="200" alt="ورقة طالب مصححة: دائرة خضراء على الصحيح وحمراء على الخطأ ودرجة كل سؤال والدرجة الكلية"> |
 
-| الاختبارات | نتائج اختبار | الطلاب | الذكاء الاصطناعي | عن التطبيق |
+| الاختبارات | طريقتا التصحيح | صاحب الورقة | الدرجات | التقارير |
 | --- | --- | --- | --- | --- |
-| <img src="docs/screenshots/app-quizzes.png" width="160" alt="قائمة الاختبارات"> | <img src="docs/screenshots/app-detail.png" width="160" alt="أوراق الاختبار وإحصاءاته"> | <img src="docs/screenshots/app-students.png" width="160" alt="الفصول والطلاب"> | <img src="docs/screenshots/app-settings.png" width="160" alt="مزودو الذكاء الاصطناعي المجانيون"> | <img src="docs/screenshots/app-about.png" width="160" alt="عن التطبيق وسطر الحقوق"> |
+| <img src="docs/screenshots/app-quizzes.png" width="160" alt="قائمة الاختبارات وكم صُحح من كل اختبار"> | <img src="docs/screenshots/app-ways.png" width="160" alt="اختيار ورقة الإجابة أو ورقة الأسئلة عند التصحيح"> | <img src="docs/screenshots/app-pick.png" width="160" alt="اختيار الطالب قبل تصوير ورقة أسئلته"> | <img src="docs/screenshots/app-detail.png" width="160" alt="درجة كل طالب وإحصاءات الاختبار"> | <img src="docs/screenshots/app-reports.png" width="160" alt="تقرير بالمجموع أو بكل سؤال"> |
+
+| الأوراق | المهارات | الطلاب | الإعدادات | عن التطبيق |
+| --- | --- | --- | --- | --- |
+| <img src="docs/screenshots/app-papers.png" width="160" alt="أوراق الاختبار الجاهزة للطباعة"> | <img src="docs/screenshots/app-quizskills.png" width="160" alt="نسبة كل مهارة في الاختبار"> | <img src="docs/screenshots/app-students.png" width="160" alt="الفصول"> | <img src="docs/screenshots/app-settings.png" width="160" alt="الذكاء الاصطناعي ورأس الورقة والنسخ الاحتياطي"> | <img src="docs/screenshots/app-about.png" width="160" alt="عن التطبيق وسطر الحقوق"> |
 
 | المهارات التي تحتاج إلى تعزيز | أولوية المتابعة | الحصة القادمة | نشاط المجموعة |
 | --- | --- | --- | --- |
