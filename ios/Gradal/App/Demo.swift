@@ -1,7 +1,8 @@
 import Foundation
 
 /// Screenshot mode for the README (2026-11-02): `-demo <screen>` opens the app on sample classes, tests and
-/// graded papers in a folder of its own, never the teacher's. Screens: quizzes, detail, students, settings, about (settings scrolled to «عن التطبيق»),
+/// graded papers in a folder of its own, never the teacher's. Screens: quizzes, ways and pick (grading), new (a test from a book),
+/// detail, reports, quizskills and papers (a test's four parts), paper (the self-grading paper), students, settings, about,
 /// priority (a class over five tests), skills, next, lesson, draft (a test written in Gradal, with its skills and mistakes).
 /// The CI job `screenshots.yml` launches each one in the simulator and saves the screen.
 enum Demo {
@@ -24,6 +25,15 @@ enum Demo {
     static var openQuiz: String?
     static var group: NextGroup?
 
+    static var part: QuizDetailView.Part {
+        switch screen {
+        case "reports": return .reports
+        case "quizskills": return .skills
+        case "papers": return .papers
+        default: return .students
+        }
+    }
+
     static func route(_ id: String) -> QuizListView.Route {
         switch screen {
         case "skills": return .skills(id)
@@ -31,6 +41,7 @@ enum Demo {
         case "lesson": return .lesson(id)
         case "draft": return .draft(id)
         case "priority": return .priority(id)
+        case "paper": return .print(id)
         default: return .quiz(id)
         }
     }
@@ -53,7 +64,7 @@ enum Demo {
         _ = try? store.pasteStudents(names1.joined(separator: "\n"), className: "٣/١")
         _ = try? store.pasteStudents(names2.joined(separator: "\n"), className: "٣/٢")
         let classIds = store.db.classes.map(\.id)
-        if ["skills", "next", "lesson", "draft"].contains(screen) { return seedSkills(store, classIds: classIds) }
+        if ["skills", "next", "lesson", "draft", "ways", "pick", "quizskills", "papers", "paper"].contains(screen) { return seedSkills(store, classIds: classIds) }
         if screen == "priority" { return seedPriority(store, classId: classIds[0]) }
         let letters = ["A", "B", "C", "D"]
         let key = (0..<20).map { letters[($0 * 7 + 3) % 4] }
@@ -68,7 +79,10 @@ enum Demo {
             for q in 0..<((n * 3) % 9) { answers[(q * 5 + n) % key.count] = letters[(letters.firstIndex(of: key[(q * 5 + n) % key.count])! + 1) % 4] }
             store.addDemoScan(quizId: quiz.id, studentId: student.id, answers: answers)
         }
-        openQuiz = screen == "detail" ? quiz.id : nil
+        store.saveDraft(Paper(createdAt: Stamp.now(), request: PaperRequest(name: "اختبار الفترة الثانية", subject: "الرياضيات", grade: "",
+            language: "ar", classIds: classIds, bookId: "", pageFrom: 1, pageTo: 1, mcq: 12, tf: 0, notes: ""),
+            questions: (1...12).map { Question(kind: .mcq, text: "سؤال \($0)", options: ["١", "٢", "٣", "٤"], answer: 0) }, providers: [], quizId: nil))
+        openQuiz = ["detail", "reports"].contains(screen) ? quiz.id : nil
     }
 
     /// Five ready-key tests of one class: a repeated weakness, a fall, missed tests, unsteady grades, and a new student.
@@ -100,7 +114,7 @@ enum Demo {
         func q(_ text: String, _ options: [String], _ skill: String, _ reasons: [String]) -> Question {
             Question(kind: .mcq, text: text, options: options, answer: 0, section: 0, skill: skill, reasons: [""] + reasons)
         }
-        let questions = [
+        let written = [
             q("ما ناتج ١/٢ + ١/٣؟", ["٥/٦", "٢/٥", "١/٦", "٢/٦"], "جمع الكسور", [denominators, "ضرب الكسرين بدل جمعهما", "توحيد المقامين دون البسطين"]),
             q("ما ناتج ١/٤ + ١/٢؟", ["٣/٤", "٢/٦", "١/٨", "٢/٤"], "جمع الكسور", [denominators, "ضرب الكسرين بدل جمعهما", "توحيد المقامين دون البسطين"]),
             q("ما ناتج ٢/٣ + ١/٦؟", ["٥/٦", "٣/٩", "٢/١٨", "٣/٦"], "جمع الكسور", [denominators, "ضرب الكسرين بدل جمعهما", "توحيد المقامين دون البسطين"]),
@@ -110,9 +124,15 @@ enum Demo {
             q("ما أبسط صورة للكسر ١٠/١٥؟", ["٢/٣", "١٠/٣", "٥/١٠", "٢/٥"], "تبسيط الكسور", ["قسمة المقام وحده", "طرح العدد نفسه من البسط والمقام", "قسمة البسط والمقام على عددين مختلفين"]),
             q("ما أبسط صورة للكسر ٤/١٢؟", ["١/٣", "٤/٣", "١/٤", "٢/٥"], "تبسيط الكسور", ["قسمة المقام وحده", "قسمة البسط والمقام على عددين مختلفين", "قسمة البسط والمقام على عددين مختلفين"]),
         ]
+        let truths = [("الكسر ٣/٥ أكبر من النصف.", 0, "مقارنة الكسور"), ("ناتج ١/٢ + ١/٢ هو ٢/٤.", 1, "جمع الكسور"),
+                      ("الكسر ٤/٧ في أبسط صورة.", 0, "تبسيط الكسور"), ("كل كسر مقامه أكبر فقيمته أكبر.", 1, "مقارنة الكسور")]
+            .map { Question(kind: .tf, text: $0.0, options: [], answer: $0.1, section: 1, skill: $0.2) }
+        let choices = written.count
+        let questions = written + truths
         let request = PaperRequest(name: "اختبار الكسور", subject: "الرياضيات", grade: "السادس الابتدائي", language: "ar",
-                                   classIds: classIds, bookId: "", pageFrom: 1, pageTo: 1, mcq: questions.count, tf: 0, notes: "",
-                                   sections: [PaperSection(name: "اختر الإجابة الصحيحة", kind: .mcq, count: questions.count)])
+                                   classIds: classIds, bookId: "", pageFrom: 1, pageTo: 1, mcq: choices, tf: truths.count, notes: "",
+                                   sections: [PaperSection(name: "اختر الإجابة الصحيحة", kind: .mcq, count: choices),
+                                              PaperSection(name: "ضع علامة صح أو خطأ", kind: .tf, count: truths.count)])
         let paper = Paper(createdAt: Stamp.now(), request: request, questions: questions, providers: [], quizId: nil)
         if screen == "draft" {
             store.saveDraft(paper)
@@ -122,7 +142,7 @@ enum Demo {
         guard let quiz = try? store.approve(paper) else { return }
         for (n, student) in store.db.students.prefix(13).enumerated() {
             let wrong: [Int: String] = [[0: "B", 1: "B", 2: "B"], [:], [3: "B", 4: "B", 6: "D"], [0: "B", 1: "B", 4: ""], [5: "C"]][n % 5]
-            store.addDemoScan(quizId: quiz.id, studentId: student.id, answers: questions.indices.map { wrong[$0] ?? "A" })
+            store.addDemoScan(quizId: quiz.id, studentId: student.id, answers: questions.indices.map { wrong[$0] ?? Grading.letters[questions[$0].answer] })
         }
         let groups = SkillRules.groups(store.skillItems(quiz), papers: store.skillPapers(quiz, classId: "").papers)
         group = groups.first { $0.mistake == denominators }
@@ -137,6 +157,6 @@ enum Demo {
                             LessonExercise(text: "أكل خالد ١/٤ الفطيرة وأكل سعد ٣/٨ منها. كم أكلا معًا؟", answer: "٥/٨")],
                 quiz: quizItems.map { Question(kind: .mcq, text: $0.0, options: $0.1, answer: 0) }))
         }
-        openQuiz = quiz.id
+        openQuiz = ["ways", "pick"].contains(screen) ? nil : quiz.id
     }
 }

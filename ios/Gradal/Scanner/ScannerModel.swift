@@ -91,8 +91,10 @@ final class ScannerModel: ObservableObject {
                 AudioServicesPlaySystemSound(1057)
                 status = "تم حفظ الورقة"
             } else {
-                status = "اختبار غير معروف (\(String(read.quizCode))) — زامن أولًا"
+                status = "اختبار غير موجود في هذا الجوال (\(String(read.quizCode)))"
             }
+        case .page, .pageDone, .otherQuiz:
+            break                                    // question papers only (PaperScannerModel)
         }
     }
 }

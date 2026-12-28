@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// AI providers (a key pasted once), the school header printed on every paper, backup, about.
+/// A short list; each part opens on its own page: AI providers (a key pasted once), the school header, backup, about.
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var ai: AIClient
@@ -20,128 +20,169 @@ struct SettingsView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     }
 
+    enum Page: Hashable { case ai, header, backup, about }
+    @State private var path: [Page] = Demo.screen == "about" ? [.about] : []
+
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-            Form {
-                Section {
-                    ForEach(AIProviders.all, id: \.id) { p in
-                        provider(p)
+        NavigationStack(path: $path) {
+            CardPage {
+                Card {
+                    row(.ai, "الذكاء الاصطناعي", ai.linked.isEmpty ? "يكتب الأسئلة من كتابك، بمفتاح مجاني" : names) {
+                        Pill(text: ai.linked.isEmpty ? "لم يُربط" : "مربوط", kind: ai.linked.isEmpty ? .wait : .good)
                     }
-                } header: {
-                    Text("الذكاء الاصطناعي")
-                } footer: {
-                    Text("يكتب الأسئلة من كتابك. افتح صفحة المفتاح، وأنشئ مفتاحًا مجانيًا، ثم الصقه هنا. يكفي واحد، وربط اثنين يجعل الثاني يراجع ما كتبه الأول. والمفاتيح تبقى في هذا الجوال.")
-                }
-
-                Section {
-                    ForEach(0..<4, id: \.self) { i in
-                        TextField("سطر \(i + 1) من رأس الورقة", text: lineBinding(i))
-                    }
-                    TextField("اسم المدرسة", text: $settings.schoolName)
-                    TextField("اسم المعلم (اختياري)", text: $settings.teacher)
-                    if settings.logoPNG == nil {
-                        Toggle("شعار وزارة التعليم", isOn: $settings.ministryLogo)
-                    }
-                    HStack {
-                        if let data = settings.logoPNG, let img = UIImage(data: data) {
-                            Image(uiImage: img).resizable().scaledToFit().frame(height: 40)
-                        }
-                        PhotosPicker(selection: $logoItem, matching: .images) {
-                            Text(settings.logoPNG == nil ? "اختر شعارًا (اختياري)" : "غيّر الشعار")
-                        }
-                        if settings.logoPNG != nil {
-                            Spacer()
-                            Button("أزله", role: .destructive) { settings.logoPNG = nil }
-                                .buttonStyle(.borderless)
-                        }
-                    }
-                    if settings != store.db.settings {
-                        Button("احفظ رأس الورقة") { store.updateSettings(settings) }
-                    }
-                } header: {
-                    Text("رأس الورقة")
-                } footer: {
-                    Text("يُطبع أعلى ورقة الأسئلة وورقة الإجابة. في الاختبار العربي: أسطر الوزارة يمينًا، والشعار في الوسط، والمدرسة والمادة والصف والمعلم يسارًا. وفي الإنجليزي: الأسطر يمينًا وبيانات الاختبار يسارًا.")
-                }
-
-                Section {
-                    Button {
-                        do {
-                            shared = SharedFile(url: try store.exportBackup())
-                        } catch {
-                            backupMessage = error.localizedDescription
-                        }
-                    } label: {
-                        Label("انسخ بياناتك احتياطًا", systemImage: "externaldrive.badge.icloud")
-                    }
-                    Button {
-                        restoring = true
-                    } label: {
-                        Label("استعد نسخة احتياطية", systemImage: "arrow.counterclockwise")
-                    }
-                    if let backupMessage {
-                        Text(backupMessage).font(.callout)
-                    }
-                } header: {
-                    Text("بياناتك")
-                } footer: {
-                    Text("كل بياناتك في هذا الجوال وحده: الكتب والاختبارات والطلاب والأوراق الممسوحة. احفظ نسخة في «الملفات» أو iCloud Drive من حين لآخر.")
-                }
-
-                Section("عن التطبيق") {
-                    LabeledContent("النسخة", value: appVersion)
-                    Link("Gradal على GitHub", destination: URL(string: "https://github.com/ibnkabed/gradal-app")!)
-                    Text("مجاني ومفتوح المصدر. يكتب الاختبار من كتابك بالذكاء الاصطناعي، ويطبع أوراقه، ويصححها بالكاميرا.")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                    Text("Copyright (c) 2026 IbnKabed")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .environment(\.layoutDirection, .leftToRight)
-                        .id("copyright")
+                    CardLine()
+                    row(.header, "رأس الورقة", "المدرسة والمعلم والشعار") { Forward() }
+                    CardLine()
+                    row(.backup, "النسخ الاحتياطي", "بياناتك في هذا الجوال وحده") { Forward() }
+                    CardLine()
+                    row(.about, "عن التطبيق", "الإصدار \(appVersion)") { Forward() }
                 }
             }
-            .task {
-                // screenshot mode only: show the about section with the copyright line
-                guard Demo.screen == "about" else { return }
-                try? await Task.sleep(for: .milliseconds(500))
-                proxy.scrollTo("copyright", anchor: .center)
-            }
-            }
+            .buttonStyle(.plain)
             .navigationTitle("الإعدادات")
+            .navigationDestination(for: Page.self) { page in
+                Form {
+                    switch page {
+                    case .ai: aiPart
+                    case .header: headerPart
+                    case .backup: backupPart
+                    case .about: aboutPart
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .background(Theme.page.ignoresSafeArea())
+                .navigationTitle(title(page))
+                .navigationBarTitleDisplayMode(.inline)
+                .fileImporter(isPresented: $restoring, allowedContentTypes: [.zip]) { result in
+                    if case .success(let url) = result { confirmRestore = url }
+                }
+            }
             .onAppear { settings = store.db.settings }
-            .onChange(of: logoItem) { _, item in
-                guard let item else { return }
-                Task {
-                    if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) {
-                        settings.logoPNG = Self.shrink(img)
-                    }
+        }
+        .onChange(of: logoItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) {
+                    settings.logoPNG = Self.shrink(img)
                 }
             }
-            .sheet(item: $shared) { file in
-                ShareSheet(items: [file.url])
-            }
-            .fileImporter(isPresented: $restoring, allowedContentTypes: [.zip]) { result in
-                if case .success(let url) = result { confirmRestore = url }
-            }
-            .confirmationDialog("تحل النسخة الاحتياطية محل كل بياناتك الحالية؟",
-                                isPresented: Binding(get: { confirmRestore != nil }, set: { if !$0 { confirmRestore = nil } }),
-                                titleVisibility: .visible) {
-                Button("استعدها", role: .destructive) {
-                    if let url = confirmRestore {
-                        do {
-                            try store.restoreBackup(url)
-                            settings = store.db.settings
-                            backupMessage = "استُعيدت النسخة الاحتياطية."
-                        } catch {
-                            backupMessage = error.localizedDescription
-                        }
+        }
+        .sheet(item: $shared) { file in
+            ShareSheet(items: [file.url])
+        }
+        .confirmationDialog("تحل النسخة الاحتياطية محل كل بياناتك الحالية؟",
+                            isPresented: Binding(get: { confirmRestore != nil }, set: { if !$0 { confirmRestore = nil } }),
+                            titleVisibility: .visible) {
+            Button("استعدها", role: .destructive) {
+                if let url = confirmRestore {
+                    do {
+                        try store.restoreBackup(url)
+                        settings = store.db.settings
+                        backupMessage = "استُعيدت النسخة الاحتياطية."
+                    } catch {
+                        backupMessage = error.localizedDescription
                     }
-                    confirmRestore = nil
                 }
-                Button("إلغاء", role: .cancel) { confirmRestore = nil }
+                confirmRestore = nil
             }
+            Button("إلغاء", role: .cancel) { confirmRestore = nil }
+        }
+    }
+
+    /// The linked providers' names.
+    private var names: String {
+        AIProviders.all.filter { p in ai.linked.contains { $0.id == p.id } }.map(\.name).joined(separator: "، ")
+    }
+
+    private func title(_ page: Page) -> String {
+        switch page {
+        case .ai: return "الذكاء الاصطناعي"
+        case .header: return "رأس الورقة"
+        case .backup: return "النسخ الاحتياطي"
+        case .about: return "عن التطبيق"
+        }
+    }
+
+    private func row<End: View>(_ page: Page, _ title: String, _ note: String, @ViewBuilder _ end: () -> End) -> some View {
+        NavigationLink(value: page) { CardRow(title: title, note: note, end: end) }
+    }
+
+    private var aiPart: some View {
+        Section {
+            ForEach(AIProviders.all, id: \.id) { p in
+                provider(p)
+            }
+        } footer: {
+            Text("يكتب الأسئلة من كتابك. افتح صفحة المفتاح، وأنشئ مفتاحًا مجانيًا، ثم الصقه هنا. يكفي واحد، وربط اثنين يجعل الثاني يراجع ما كتبه الأول. والمفاتيح تبقى في هذا الجوال.")
+        }
+    }
+
+    private var headerPart: some View {
+        Section {
+            ForEach(0..<4, id: \.self) { i in
+                TextField("سطر \(i + 1) من رأس الورقة", text: lineBinding(i))
+            }
+            TextField("اسم المدرسة", text: $settings.schoolName)
+            TextField("اسم المعلم (اختياري)", text: $settings.teacher)
+            if settings.logoPNG == nil {
+                Toggle("شعار وزارة التعليم", isOn: $settings.ministryLogo)
+            }
+            HStack {
+                if let data = settings.logoPNG, let img = UIImage(data: data) {
+                    Image(uiImage: img).resizable().scaledToFit().frame(height: 40)
+                }
+                PhotosPicker(selection: $logoItem, matching: .images) {
+                    Text(settings.logoPNG == nil ? "اختر شعارًا (اختياري)" : "غيّر الشعار")
+                }
+                if settings.logoPNG != nil {
+                    Spacer()
+                    Button("أزله", role: .destructive) { settings.logoPNG = nil }
+                        .buttonStyle(.borderless)
+                }
+            }
+            if settings != store.db.settings {
+                Button("احفظ رأس الورقة") { store.updateSettings(settings) }
+            }
+        } footer: {
+            Text("يُطبع أعلى ورقة الأسئلة وورقة الإجابة. في الاختبار العربي: أسطر الوزارة يمينًا، والشعار في الوسط، والمدرسة والمادة والصف والمعلم يسارًا. وفي الإنجليزي: الأسطر يمينًا وبيانات الاختبار يسارًا.")
+        }
+    }
+
+    private var backupPart: some View {
+        Section {
+            Button {
+                do {
+                    shared = SharedFile(url: try store.exportBackup())
+                } catch {
+                    backupMessage = error.localizedDescription
+                }
+            } label: {
+                Label("انسخ بياناتك احتياطًا", systemImage: "externaldrive.badge.icloud")
+            }
+            Button {
+                restoring = true
+            } label: {
+                Label("استعد نسخة احتياطية", systemImage: "arrow.counterclockwise")
+            }
+            if let backupMessage {
+                Text(backupMessage).font(.callout)
+            }
+        } footer: {
+            Text("كل بياناتك في هذا الجوال وحده: الكتب والاختبارات والطلاب والأوراق الممسوحة. احفظ نسخة في «الملفات» أو iCloud Drive من حين لآخر.")
+        }
+    }
+
+    private var aboutPart: some View {
+        Section {
+            LabeledContent("النسخة", value: appVersion)
+            Link("Gradal على GitHub", destination: URL(string: "https://github.com/ibnkabed/gradal-app")!)
+            Text("مجاني ومفتوح المصدر. يكتب الاختبار من كتابك بالذكاء الاصطناعي، ويطبع أوراقه، ويصححها بالكاميرا.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Text("Copyright (c) 2026 IbnKabed")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .environment(\.layoutDirection, .leftToRight)
         }
     }
 

@@ -17,6 +17,8 @@ targets:
       - path: Gradal
       - path: ../shared/sheet-layouts.json
         buildPhase: resources
+      - path: ../shared/paper-layout.json
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ibnkabed.gradal
@@ -40,6 +42,7 @@ targets:
       - path: Gradal/Model/Grading.swift
       - path: Gradal/Sheet/SheetGeometry.swift
       - path: Gradal/Sheet/AnswerSheetPDF.swift
+      - path: Gradal/Paper/GradedPaperPDF.swift
       - path: Gradal/Import
       - path: Gradal/AI/AIProviders.swift
       - path: Gradal/Exam/ExamRules.swift

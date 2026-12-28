@@ -1,17 +1,21 @@
 import SwiftUI
 
-/// The tests: make one (from a book, or with a ready key), review drafts, open a test, scan any sheet.
+/// The tests: drafts to review, each test with its grading, a new one with «+», and «صحّح الأوراق» below.
 struct QuizListView: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var ai: AIClient
-    @State private var scanning = false
+    @State private var grading = false
     @State private var path: NavigationPath = {
         var p = NavigationPath()
         if let id = Demo.openQuiz { p.append(Demo.route(id)) }   // screenshot mode only
         return p
     }()
-    @State private var newFromBook = false
-    @State private var newManual = false
+    @State private var sheet: NewSheet? = Demo.screen == "new" ? .book : nil
+
+    private enum NewSheet: String, Identifiable {
+        case new, book, manual
+        var id: String { rawValue }
+    }
 
     enum Route: Hashable {
         case quiz(String)
@@ -20,82 +24,41 @@ struct QuizListView: View {
         case skills(String)
         case nextLesson(String)
         case lesson(String)
+        case print(String)
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    Button {
-                        newFromBook = true
-                    } label: {
-                        Label("اختبار جديد من كتاب", systemImage: "sparkles")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    Button {
-                        newManual = true
-                    } label: {
-                        Label("اختبار بمفتاح جاهز", systemImage: "list.number")
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                } footer: {
-                    if ai.linked.isEmpty {
-                        Text("لكتابة الأسئلة من كتاب اربط مزوّد ذكاء اصطناعي مجانيًا من «الإعدادات».")
-                    }
-                }
-
-                if !store.drafts.isEmpty {
-                    Section("مسودات بانتظار مراجعتك") {
-                        ForEach(store.drafts) { paper in
-                            NavigationLink(value: Route.draft(paper.id)) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(paper.request.name).font(.headline)
-                                    Text(countWord(paper.questions.count, questionsForms) + " — راجعها واعتمدها")
-                                        .font(.caption)
-                                        .foregroundColor(.orange)
-                                }
-                            }
+            CardPage {
+                if store.drafts.isEmpty && store.activeQuizzes.isEmpty { empty }
+                ForEach(store.drafts) { paper in
+                    NavigationLink(value: Route.draft(paper.id)) {
+                        QuizCard(name: paper.request.name,
+                                 line: countWord(paper.questions.count, questionsForms) + "، راجعها ثم اعتمدها") {
+                            Pill(text: "مسودة", kind: .wait)
                         }
                     }
                 }
-
-                Section("اختباراتي") {
-                    if store.activeQuizzes.isEmpty {
-                        Text("لا اختبارات بعد.")
-                            .foregroundColor(.secondary)
-                    }
-                    ForEach(store.activeQuizzes) { quiz in
-                        NavigationLink(value: Route.quiz(quiz.id)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(quiz.name).font(.headline)
-                                let scans = store.countedScans(quiz).count
-                                Text("\(quiz.date) · \(countWord(quiz.questionCount, questionsForms)) · "
-                                     + (scans == 0 ? "لم يُمسح بعد" : countWord(scans, sheetsForms)))
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
+                if !store.drafts.isEmpty && !store.activeQuizzes.isEmpty { CardTitle("اختباراتي") }
+                ForEach(store.activeQuizzes) { quiz in
+                    NavigationLink(value: Route.quiz(quiz.id)) { card(quiz) }
                 }
             }
+            .buttonStyle(.plain)
             .navigationTitle("الاختبارات")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        scanning = true
-                    } label: {
-                        Label("امسح", systemImage: "camera.viewfinder")
-                    }
-                    .disabled(store.activeQuizzes.isEmpty)
+                    Button { sheet = .new } label: { Label("اختبار جديد", systemImage: "plus") }
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                BottomBar {
+                    Button { grading = true } label: { Label("صحّح الأوراق", systemImage: "camera.viewfinder") }
+                        .buttonStyle(BigButtonStyle())
+                        .disabled(store.activeQuizzes.isEmpty)
+                }
+            }
+            .gradingFlow($grading)
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .quiz(let id):
@@ -108,6 +71,8 @@ struct QuizListView: View {
                     NextLessonView(quizId: id)
                 case .lesson(let id):
                     if let g = Demo.group { LessonView(quizId: id, classId: "", group: g) }
+                case .print(let id):
+                    if let quiz = store.quiz(id), let item = store.printItems(quiz).first { PrintPreview(quizId: id, item: item) }
                 case .draft(let id):
                     PaperReviewView(paperId: id) { quiz in
                         path = NavigationPath()
@@ -115,28 +80,106 @@ struct QuizListView: View {
                     }
                 }
             }
-            .sheet(isPresented: $newFromBook) {
-                NewFromBookView { paperId in
-                    newFromBook = false
-                    path.append(Route.draft(paperId))
+            .sheet(item: $sheet) { which in
+                Group {
+                    switch which {
+                    case .new: ways
+                    case .book:
+                        NewFromBookView { paperId in
+                            sheet = nil
+                            path.append(Route.draft(paperId))
+                        }
+                    case .manual:
+                        ManualQuizView(quizId: nil) { quiz in
+                            sheet = nil
+                            path.append(Route.quiz(quiz.id))
+                        }
+                    }
                 }
                 .environmentObject(store)
                 .environmentObject(ai)
                 .environment(\.layoutDirection, .rightToLeft)
             }
-            .sheet(isPresented: $newManual) {
-                ManualQuizView(quizId: nil) { quiz in
-                    newManual = false
-                    path.append(Route.quiz(quiz.id))
-                }
-                .environmentObject(store)
-                .environment(\.layoutDirection, .rightToLeft)
-            }
-            .fullScreenCover(isPresented: $scanning) {
-                ScannerView()
-                    .environmentObject(store)
-                    .environment(\.layoutDirection, .rightToLeft)
+        }
+    }
+
+    private var empty: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "checklist").font(.system(size: 40)).foregroundColor(Theme.green)
+            Text("لا اختبارات بعد").font(.headline)
+            Text(ai.linked.isEmpty ? "اضغط + لاختبار بمفتاح جاهز. ولكتابة الأسئلة من كتابك اربط الذكاء الاصطناعي من «الإعدادات»."
+                 : "اضغط + ليكتب الذكاء الاصطناعي الأسئلة من كتابك، أو لاختبار بمفتاح جاهز.")
+                .font(.callout)
+                .foregroundColor(Theme.muted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 60)
+        .padding(.horizontal, 24)
+    }
+
+    private func card(_ quiz: Quiz) -> some View {
+        let roster = store.roster(quiz)
+        let papers = store.scansByStudent(quiz)
+        let done = roster.filter { papers[$0.id] != nil }.count
+        let scans = roster.isEmpty ? store.countedScans(quiz).count : done
+        let classes = quiz.classIds.map { store.className($0) }.filter { !$0.isEmpty }
+        let line = [quiz.header.grade, classes.count == 1 ? classes[0] : classes.isEmpty ? "" : countWord(classes.count, classesForms),
+                    countWord(quiz.questionCount, questionsForms)].filter { !$0.isEmpty }.joined(separator: "، ")
+        return QuizCard(name: quiz.name, line: line, share: done > 0 && done < roster.count ? Double(done) / Double(roster.count) : nil) {
+            if scans == 0 {
+                Text("لم يُصحح بعد").font(.subheadline).foregroundColor(Theme.muted)
+            } else if roster.isEmpty {
+                Text(countWord(scans, sheetsForms)).font(.subheadline).foregroundColor(Theme.muted)
+            } else if done == roster.count {
+                Pill(text: "اكتمل التصحيح")
+            } else {
+                Text("\(done) من \(roster.count)").font(.subheadline.monospacedDigit()).foregroundColor(Theme.muted)
             }
         }
+    }
+
+    private var ways: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("اختبار جديد").font(.title3.bold()).padding(.bottom, 4)
+            Button { sheet = .book } label: {
+                WayRow(icon: "sparkles", title: "من كتاب", note: "الذكاء الاصطناعي يكتب الأسئلة وتراجعها")
+            }
+            Button { sheet = .manual } label: {
+                WayRow(icon: "list.number", title: "بمفتاح جاهز", note: "اختبار أعددته بنفسك، وتُدخل إجاباته")
+            }
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 26)
+        .background(Theme.page.ignoresSafeArea())
+        .presentationDetents([.height(290), .medium])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+let classesForms = (one: "فصل واحد", two: "فصلان", few: "فصول", many: "فصلًا")
+
+/// A test in the list: its name, one line about it and how far its grading is.
+struct QuizCard<End: View>: View {
+    let name: String
+    let line: String
+    var share: Double? = nil
+    @ViewBuilder let end: End
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(name).font(.headline).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                end
+            }
+            Text(line).font(.subheadline).foregroundColor(Theme.muted).multilineTextAlignment(.leading)
+            if let share { Bar(share: share).padding(.top, 4) }
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(Rectangle())
     }
 }

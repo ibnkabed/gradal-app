@@ -47,11 +47,13 @@ struct ResultCard: Equatable {
 
 /// One printable paper of a quiz.
 struct PrintItem: Identifiable, Hashable {
-    enum Kind: Hashable { case paper, model, key, students(String), blank }
+    enum Kind: Hashable { case graded, paper, model, key, students(String), blank }
     let kind: Kind
     let title: String
+    var note = ""
     var id: String {
         switch kind {
+        case .graded: return "graded"
         case .paper: return "paper"
         case .model: return "model"
         case .key: return "key"
@@ -111,6 +113,15 @@ final class Store: ObservableObject {
             if let sheet = try? SheetGeometry.compute(questionCount: q.questionCount, sections: q.sections,
                                                       rtl: q.isArabic, layout: layout) {
                 db.quizzes[i].sheet = sheet
+                changed = true
+            }
+        }
+        for i in db.quizzes.indices where !db.quizzes[i].deleted && db.quizzes[i].paperSheet?.version != PaperLayoutStore.shared?.version {
+            guard let paper = paper(db.quizzes[i].paperId) else { continue }
+            var quiz = db.quizzes[i]
+            layOutPaper(&quiz, paper: paper, keepOld: false)
+            if quiz.paperReady {
+                db.quizzes[i] = quiz
                 changed = true
             }
         }
@@ -276,14 +287,14 @@ final class Store: ObservableObject {
     // MARK: - Quizzes
 
     private func freeCode() -> Int {
-        let used = Set(db.quizzes.map(\.code))
+        let used = Set(db.quizzes.flatMap { [$0.code] + $0.paperSheets.map(\.code) })
         let free = (1000...9999).filter { !used.contains($0) }
         return free.randomElement() ?? 1000
     }
 
     /// Inserts or replaces a quiz: code, sheet geometry, re-grading of its scans, fresh printouts.
     @discardableResult
-    func saveQuiz(_ input: Quiz) throws -> Quiz {
+    func saveQuiz(_ input: Quiz, paper newPaper: Paper? = nil) throws -> Quiz {
         guard let layout = LayoutStore.shared else { throw StoreError(message: "ملف شكل الورقة مفقود من التطبيق") }
         var quiz = input
         quiz.name = quiz.name.trimmingCharacters(in: .whitespaces)
@@ -294,6 +305,10 @@ final class Store: ObservableObject {
         if quiz.code == 0 { quiz.code = freeCode() }
         quiz.sheet = try SheetGeometry.compute(questionCount: quiz.questionCount, sections: quiz.sections,
                                                rtl: quiz.isArabic, layout: layout)
+        let oldPaper = paper(quiz.paperId)
+        if let current = newPaper ?? oldPaper {
+            layOutPaper(&quiz, paper: current, keepOld: oldPaper?.questions.map(\.id) == current.questions.map(\.id))
+        }
         if let i = db.quizzes.firstIndex(where: { $0.id == quiz.id }) {
             db.quizzes[i] = quiz
         } else {
@@ -307,6 +322,25 @@ final class Store: ObservableObject {
         clearPrints(quiz.id)
         save()
         return quiz
+    }
+
+    /// The self-grading question paper's places. When the bubbles moved, the new layout gets a code of its own; the
+    /// copies printed before stay readable while they ask the same questions in the same order.
+    private func layOutPaper(_ quiz: inout Quiz, paper: Paper, keepOld: Bool) {
+        let old = keepOld ? quiz.paperSheets.filter { $0.questions.count == quiz.questionCount } : []
+        guard let frame = PaperLayoutStore.shared,
+              let made = GradedPaperPDF.make(quiz: quiz, paper: paper, settings: db.settings, layout: frame,
+                                             code: old.last?.code ?? 1000)?.sheet else {
+            quiz.paperSheets = []
+            return
+        }
+        if let last = old.last, last.matches(made) {
+            quiz.paperSheets = old
+            return
+        }
+        var sheet = made
+        repeat { sheet.code = freeCode() } while sheet.code == quiz.code || quiz.paperSheets.contains { $0.code == sheet.code }
+        quiz.paperSheets = Array((old + [sheet]).suffix(4))
     }
 
     /// A quiz with a key the teacher typed (a test prepared elsewhere).
@@ -465,7 +499,7 @@ final class Store: ObservableObject {
         quiz.sections = sections
         quiz.header = header
         quiz.paperId = paper.id
-        let saved = try saveQuiz(quiz)
+        let saved = try saveQuiz(quiz, paper: paper)
         paper.quizId = saved.id
         saveDraft(paper)
         return saved
@@ -594,6 +628,46 @@ final class Store: ObservableObject {
         return card(for: scan, quiz: quiz)
     }
 
+    /// The students of the quiz's classes, by number.
+    func roster(_ quiz: Quiz) -> [Student] {
+        var seen = Set<String>()
+        return quiz.classIds.flatMap { students(inClass: $0) }.filter { seen.insert($0.id).inserted }
+            .sorted { $0.gradalId != $1.gradalId ? $0.gradalId < $1.gradalId : $0.name < $1.name }
+    }
+
+    /// The students to pick from for a question paper: the quiz's own, or every current one when it has no class.
+    func paperStudents(_ quiz: Quiz) -> [Student] {
+        let mine = roster(quiz)
+        return mine.isEmpty ? activeStudents.filter(\.active).sorted { $0.gradalId < $1.gradalId } : mine
+    }
+
+    /// The student's class in this quiz.
+    func className(of student: Student, in quiz: Quiz) -> String {
+        className(student.classIds.first { quiz.classIds.contains($0) } ?? student.classIds.first ?? "")
+    }
+
+    /// The counted paper of each known student.
+    func scansByStudent(_ quiz: Quiz) -> [String: Scan] {
+        var out: [String: Scan] = [:]
+        for scan in countedScans(quiz) {
+            if let s = resolvedStudent(scan, quiz: quiz), out[s.id] == nil { out[s.id] = scan }
+        }
+        return out
+    }
+
+    /// Saves a question paper once all its pages are read; the student was picked by the teacher.
+    func addPaperScan(quiz: Quiz, student: Student, answers: [String], code: Int, jpeg: Data?) -> Scan {
+        let id = UUID().uuidString.lowercased()
+        let hasImage = jpeg.map { (try? $0.write(to: imageURL(id), options: .atomic)) != nil } ?? false
+        let g = Grading.grade(quiz, answers: answers)
+        var scan = Scan(id: id, quizId: quiz.id, studentId: student.id, gradalId: student.gradalId, answers: answers,
+                        earned: g.earned, possible: g.possible, scannedAt: Stamp.now(), hasImage: hasImage)
+        scan.paperCode = code
+        db.scans.append(scan)
+        save()
+        return scan
+    }
+
     /// A scan for the README screenshots only (App/Demo.swift): graded like a real one, with no image.
     func addDemoScan(quizId: String, studentId: String, answers: [String]) {
         guard let quiz = quiz(quizId), let student = student(studentId) else { return }
@@ -629,23 +703,31 @@ final class Store: ObservableObject {
     /// The papers of a quiz, in print order.
     func printItems(_ quiz: Quiz) -> [PrintItem] {
         var items: [PrintItem] = []
-        if paper(quiz.paperId) != nil {
-            items.append(PrintItem(kind: .paper, title: "ورقة الأسئلة"))
-            items.append(PrintItem(kind: .model, title: "نموذج الإجابة"))
+        let paper = self.paper(quiz.paperId)
+        if let pages = quiz.paperReady ? quiz.paperSheet?.pages : nil {
+            items.append(PrintItem(kind: .graded, title: "ورقة الأسئلة للتصحيح",
+                                   note: "الأسئلة والدوائر في ورقة واحدة، " + countWord(pages, pagesForms)))
         }
-        items.append(PrintItem(kind: .key, title: "ورقة الإجابة — المفتاح"))
+        if paper != nil {
+            items.append(PrintItem(kind: .paper, title: "ورقة الأسئلة", note: "للاستعمال مع ورقة الإجابة"))
+        }
+        let sheets = items.count
         for cid in quiz.classIds {
             let n = students(inClass: cid).count
             if n > 0 {
-                items.append(PrintItem(kind: .students(cid), title: "أوراق الإجابة — \(className(cid)) (\(studentsWord(n)))"))
+                items.append(PrintItem(kind: .students(cid), title: "أوراق الإجابة \(className(cid))",
+                                       note: "باسم كل طالب، " + countWord(n, sheetsForms)))
             }
         }
-        items.append(PrintItem(kind: .blank, title: "ورقة إجابة فارغة"))
+        items.append(PrintItem(kind: .blank, title: "ورقة إجابة فارغة", note: "يظلّل الطالب رقمه بنفسه"))
+        if paper != nil {
+            if paper?.request.answerWay == .sheet, quiz.paperReady {      // the way chosen for this test comes first
+                items = Array(items[1..<sheets]) + items[sheets...] + [items[0]]
+            }
+            items.append(PrintItem(kind: .model, title: "نموذج الإجابة", note: "للمعلم"))
+        }
+        items.append(PrintItem(kind: .key, title: "مفتاح ورقة الإجابة", note: "للمعلم"))
         return items
-    }
-
-    private func studentsWord(_ n: Int) -> String {
-        n == 1 ? "طالب واحد" : n == 2 ? "طالبان" : (3...10).contains(n) ? "\(n) طلاب" : "\(n) طالبًا"
     }
 
     /// The PDF of one paper, made on first use and kept until the quiz, its class list or the settings change.
@@ -658,6 +740,16 @@ final class Store: ObservableObject {
         guard let layout = LayoutStore.shared else { throw StoreError(message: "ملف شكل الورقة مفقود من التطبيق") }
         let data: Data
         switch item.kind {
+        case .graded:
+            guard let paper = paper(quiz.paperId), let frame = PaperLayoutStore.shared, let sheet = quiz.paperSheet,
+                  let made = GradedPaperPDF.make(quiz: quiz, paper: paper, settings: db.settings, layout: frame, code: sheet.code)
+            else { throw StoreError(message: "تعذّر تجهيز ورقة الأسئلة للتصحيح") }
+            if !made.sheet.matches(sheet) {        // a system update changed the font: this printing has new places
+                let saved = try saveQuiz(quiz)
+                guard saved.paperSheet != sheet else { throw StoreError(message: "تعذّر تجهيز ورقة الأسئلة للتصحيح") }
+                return try await printFile(item, quiz: saved)
+            }
+            data = made.pdf
         case .paper, .model:
             guard let paper = paper(quiz.paperId) else { throw StoreError(message: "لا أسئلة محفوظة لهذا الاختبار") }
             data = try await PaperPDF.make(quiz: quiz, paper: paper, settings: db.settings, mark: item.kind == .model)
@@ -684,8 +776,8 @@ final class Store: ObservableObject {
 
     // MARK: - Record sheet
 
-    /// The record sheet (.xlsx) for a quiz, written to a temporary file for the share sheet.
-    func recordFile(_ quiz: Quiz) throws -> URL {
+    /// The quiz's classes with each student's points per question.
+    private func recordClasses(_ quiz: Quiz) -> [RecordClass] {
         let counted = countedScans(quiz)
         var byStudent: [String: Scan] = [:]
         for scan in counted {
@@ -707,6 +799,30 @@ final class Store: ObservableObject {
             }
             classes = [RecordClass(name: quiz.name.isEmpty ? "السجل" : quiz.name, students: rows)]
         }
+        return classes
+    }
+
+    func gradeReport(_ quiz: Quiz) -> GradeReport {
+        GradeReport(quizName: quiz.name, code: quiz.code,
+                    questionMax: (0..<quiz.questionCount).map { $0 < quiz.key.count && !quiz.key[$0].isEmpty ? quiz.point($0) : 0 },
+                    sections: quiz.sections.map { RecordSection(name: $0.name, from: $0.from, to: $0.to) },
+                    classes: recordClasses(quiz))
+    }
+
+    /// A grade report as a PDF or an Excel file, for printing and the share sheet.
+    func reportFile(_ quiz: Quiz, _ kind: ReportKind, pdf: Bool) throws -> URL {
+        let report = gradeReport(quiz)
+        let safe = String(quiz.name.filter { !"/\\:?*\"<>|".contains($0) }).trimmingCharacters(in: .whitespaces)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reports", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("\(safe.isEmpty ? "Gradal" : safe) - \(kind.title).\(pdf ? "pdf" : "xlsx")")
+        try (pdf ? report.pdf(kind) : report.workbook(kind)).write(to: url, options: .atomic)
+        return url
+    }
+
+    /// The record sheet (.xlsx) for a quiz, written to a temporary file for the share sheet.
+    func recordFile(_ quiz: Quiz) throws -> URL {
+        let classes = recordClasses(quiz)
         let sections = quiz.sections.map { RecordSection(name: $0.name, from: $0.from, to: $0.to) }
         let data = RecordSheet.workbook(classes, questionCount: quiz.questionCount, sections: sections)
         let safe = String(quiz.name.filter { !"/\\:?*\"<>|".contains($0) }).trimmingCharacters(in: .whitespaces)
@@ -742,6 +858,29 @@ final class Store: ObservableObject {
                                noImage: quiz.isArabic ? "صورة هذه الورقة غير متاحة" : "No photo of this paper")
     }
 
+    /// The pages of the paper's correction copy: one, or a question paper's own pages.
+    func gradedPages(_ scan: Scan, quiz: Quiz) -> [GradedPage.Page] {
+        guard let code = scan.paperCode else { return [gradedPage(scan, quiz: quiz)] }
+        let whole = gradedPage(scan, quiz: quiz)
+        guard let sheet = quiz.paperSheets.first(where: { $0.code == code }) else { return [whole] }
+        return (0..<max(sheet.pages, 1)).map { n in
+            var page = whole
+            page.image = whole.image.flatMap { ReviewImage.part($0, n, of: max(sheet.pages, 1)) }
+            page.questions = sheet.indices(onPage: n).filter { $0 < whole.questions.count }.map { i in
+                var q = whole.questions[i]
+                q.bubbles = sheet.questions[i].bubbles
+                return q
+            }
+            page.place = n == 0 ? .questionPaperFirst : .questionPaperNext
+            return page
+        }
+    }
+
+    /// The correction copy for the screen, a question paper's pages under each other.
+    func gradedImage(_ scan: Scan, quiz: Quiz) -> CGImage? {
+        GradedPage.column(gradedPages(scan, quiz: quiz).compactMap { GradedPage.image($0, bubbleRadiusMm: bubbleRadiusMm) })
+    }
+
     var bubbleRadiusMm: Double { (LayoutStore.shared?.bubbleDiameterMm ?? 3.6) / 2 }
 
     /// Every counted paper of the quiz as its correction copy, one page each, in one PDF: class by class in the
@@ -753,7 +892,7 @@ final class Store: ObservableObject {
             return (classIds.firstIndex { st.classIds.contains($0) } ?? classIds.count, st.order, st.name)
         }
         let scans = countedScans(quiz).sorted { rank($0) < rank($1) }
-        let data = GradedPage.pdf(scans.map { gradedPage($0, quiz: quiz) }, bubbleRadiusMm: bubbleRadiusMm)
+        let data = GradedPage.pdf(scans.flatMap { gradedPages($0, quiz: quiz) }, bubbleRadiusMm: bubbleRadiusMm)
         let safe = String(quiz.name.filter { !"/\\:?*\"<>|".contains($0) }).trimmingCharacters(in: .whitespaces)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graded", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

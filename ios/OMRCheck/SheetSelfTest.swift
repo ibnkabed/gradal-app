@@ -196,9 +196,13 @@ func gradedSample(layouts: SheetLayouts, settings: Settings, outDir: URL) -> [St
 /// Page 1 of a PDF drawn on white into an 8-bit gray bitmap at pxPerMm, as the reader's GrayImage
 /// (row 0 at the top, like loadGray) and as a CGImage for the PNGs.
 func rasterizeFirstPage(_ pdf: Data, pxPerMm: Double) -> (gray: GrayImage, image: CGImage)? {
+    rasterizePage(pdf, 1, pxPerMm: pxPerMm)
+}
+
+func rasterizePage(_ pdf: Data, _ number: Int, pxPerMm: Double) -> (gray: GrayImage, image: CGImage)? {
     guard let provider = CGDataProvider(data: pdf as CFData),
           let document = CGPDFDocument(provider),
-          let page = document.page(at: 1) else { return nil }
+          let page = document.page(at: number) else { return nil }
     let box = page.getBoxRect(.mediaBox)
     let scale = CGFloat(pxPerMm * 25.4 / 72.0)
     let w = Int((box.width * scale).rounded()), h = Int((box.height * scale).rounded())

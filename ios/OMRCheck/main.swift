@@ -19,6 +19,9 @@ import ImageIO
 //   OMRCheck --sheet-selftest <sheet-layouts.json> [outDir]
 //     Renders key and personalised sheets with AnswerSheetPDF, rasterises them and reads them back with
 //     SheetReader (OMRCheck/SheetSelfTest.swift). Exit 1 on any mismatch; outDir gets PNGs of the pages.
+//   OMRCheck --paper-selftest <paper-layout.json> [outDir]
+//     Draws the self-grading question paper with GradedPaperPDF, marks answers on it and reads them back
+//     (OMRCheck/PaperSelfTest.swift). Exit 1 on any mismatch; outDir gets PNGs of the pages and the grade reports.
 //   OMRCheck --exam-selftest
 //     The question writer's pure rules (ExamMaker.clean, balance, parseJSON, AIProviders.pickModel,
 //     BookRules), like reference/exam_maker.py, ai.py and books.py. Exit 1 on any failure.
@@ -605,6 +608,17 @@ if args.count >= 5 && args[1] == "--graded" {
     exit(gradedSelfTest(sheets: URL(fileURLWithPath: args[2], isDirectory: true),
                         layoutsURL: URL(fileURLWithPath: args[3]),
                         out: URL(fileURLWithPath: args[4], isDirectory: true)) ? 0 : 1)
+}
+
+if args.count >= 3 && args[1] == "--paper-selftest" {
+    guard let frame = try? SheetLayouts.load(from: URL(fileURLWithPath: args[2])) else {
+        print("cannot read the layout \(args[2])")
+        exit(2)
+    }
+    let failures = paperSelfTest(layouts: frame, outDir: args.count >= 4 ? URL(fileURLWithPath: args[3], isDirectory: true) : nil)
+    for f in failures { print("FAIL: \(f)") }
+    print(failures.isEmpty ? "paper self-test: ok" : "paper self-test: \(failures.count) failure(s)")
+    exit(failures.isEmpty ? 0 : 1)
 }
 
 if args.count >= 3 && args[1] == "--sheet-selftest" {

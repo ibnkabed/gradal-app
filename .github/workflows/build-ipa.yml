@@ -110,6 +110,11 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/omr-build/Build/Products/Release/OMRCheck" --sheet-selftest shared/sheet-layouts.json "$RUNNER_TEMP/sheet-png"
 
+      - name: Draw the self-grading question paper, mark it and read it back
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/omr-build/Build/Products/Release/OMRCheck" --paper-selftest shared/paper-layout.json "$RUNNER_TEMP/sheet-png"
+
       - name: Upload the rendered sheets
         if: always()
         uses: actions/upload-artifact@v4

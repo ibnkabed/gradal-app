@@ -116,6 +116,35 @@ struct QuizSheet: Codable, Hashable {
     var columns: [SheetColumn]
 }
 
+/// One printed layout of the self-grading question paper (Paper/GradedPaperPDF.swift): its own barcode code, and where
+/// each question's bubbles sit on which page. A change that moves the bubbles gets a new code, so copies printed
+/// before it are still read at their own places.
+struct PaperSheet: Codable, Hashable {
+    struct Question: Codable, Hashable {
+        var page: Int                // 1-based
+        var bubbles: [[Double]]      // A–D, or true / false -> [x, y] in mm
+    }
+
+    var code: Int
+    var version: Int                 // of shared/paper-layout.json
+    var pages: Int
+    var questions: [Question]
+
+    /// The questions (0-based) of page n (0-based, as the barcode says it).
+    func indices(onPage n: Int) -> [Int] {
+        questions.indices.filter { questions[$0].page == n + 1 }
+    }
+
+    /// Whether a copy printed with the other layout is read right with this one.
+    func matches(_ other: PaperSheet) -> Bool {
+        version == other.version && pages == other.pages && questions.count == other.questions.count
+            && zip(questions, other.questions).allSatisfy { a, b in
+                a.page == b.page && a.bubbles.count == b.bubbles.count
+                    && zip(a.bubbles, b.bubbles).allSatisfy { abs($0[0] - $1[0]) < 0.2 && abs($0[1] - $1[1]) < 0.2 }
+            }
+    }
+}
+
 struct Quiz: Codable, Identifiable, Hashable {
     var id: String
     var code: Int                 // 1000-9999, printed in the barcode
@@ -125,6 +154,7 @@ struct Quiz: Codable, Identifiable, Hashable {
     var language: String          // "ar" or "en"
     var questionCount: Int
     var sheet: QuizSheet?         // computed whenever the quiz is saved
+    var paperSheets: [PaperSheet] = []   // the self-grading question paper, the current one last; empty = none
     var key: [String]             // accepted letters per question ("B", "AC"); "" = not counted
     var points: [Double]
     var sections: [QuizSection]
@@ -134,7 +164,7 @@ struct Quiz: Codable, Identifiable, Hashable {
     var deleted: Bool = false
 
     enum CodingKeys: String, CodingKey {
-        case id, code, name, date, classIds, language, questionCount, sheet, key, points, sections, header, paperId,
+        case id, code, name, date, classIds, language, questionCount, sheet, paperSheets, key, points, sections, header, paperId,
              skills, deleted
     }
 
@@ -165,6 +195,7 @@ struct Quiz: Codable, Identifiable, Hashable {
         key = try c.decodeIfPresent([String].self, forKey: .key) ?? []
         questionCount = try c.decodeIfPresent(Int.self, forKey: .questionCount) ?? key.count
         sheet = try? c.decodeIfPresent(QuizSheet.self, forKey: .sheet)
+        paperSheets = (try? c.decodeIfPresent([PaperSheet].self, forKey: .paperSheets)) ?? []
         points = try c.decodeIfPresent([Double].self, forKey: .points) ?? []
         sections = try c.decodeIfPresent([QuizSection].self, forKey: .sections) ?? []
         header = try c.decodeIfPresent(QuizHeader.self, forKey: .header) ?? QuizHeader()
@@ -181,6 +212,14 @@ struct Quiz: Codable, Identifiable, Hashable {
         return sheet.questionBubbles.count >= questionCount && questionCount > 0
     }
 
+    var paperSheet: PaperSheet? { paperSheets.last }
+
+    /// True when the question paper can be printed with its bubbles and graded by the camera.
+    var paperReady: Bool {
+        guard let paperSheet else { return false }
+        return questionCount > 0 && paperSheet.questions.count == questionCount
+    }
+
     func point(_ i: Int) -> Double { i < points.count ? points[i] : 1 }
 }
 
@@ -195,10 +234,11 @@ struct Scan: Codable, Identifiable, Hashable {
     var scannedAt: String
     var edited: Bool
     var hasImage: Bool
+    var paperCode: Int?           // graded on the question paper with this code; nil = an answer sheet
     var deleted: Bool = false
 
     enum CodingKeys: String, CodingKey {
-        case id, quizId, studentId, gradalId, answers, earned, possible, scannedAt, edited, hasImage, deleted
+        case id, quizId, studentId, gradalId, answers, earned, possible, scannedAt, edited, hasImage, paperCode, deleted
     }
 
     init(id: String = UUID().uuidString.lowercased(), quizId: String, studentId: String?, gradalId: String,
@@ -227,6 +267,7 @@ struct Scan: Codable, Identifiable, Hashable {
         scannedAt = try c.decodeIfPresent(String.self, forKey: .scannedAt) ?? ""
         edited = try c.decodeIfPresent(Bool.self, forKey: .edited) ?? false
         hasImage = try c.decodeIfPresent(Bool.self, forKey: .hasImage) ?? false
+        paperCode = try? c.decodeIfPresent(Int.self, forKey: .paperCode)
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
     }
 }
@@ -290,6 +331,11 @@ struct PaperSection: Codable, Hashable, Identifiable {
     }
 }
 
+/// Where the students answer: it only decides which papers come first. Both ways can always be printed and graded.
+enum AnswerWay: String, Codable, CaseIterable {
+    case questions, sheet, both
+}
+
 /// What the teacher asked the question writer for.
 struct PaperRequest: Codable, Hashable {
     var name: String
@@ -304,6 +350,7 @@ struct PaperRequest: Codable, Hashable {
     var tf: Int
     var notes: String
     var sections: [PaperSection]? = nil   // the paper's parts in order; nil = MCQ then true/false
+    var answerWay: AnswerWay? = nil       // nil (older tests) = both
 
     /// The parts in order (the two usual ones for requests made before sections).
     var parts: [PaperSection] {
@@ -424,6 +471,14 @@ enum DayFormat {
 enum LayoutStore {
     static let shared: SheetLayouts? = {
         guard let url = Bundle.main.url(forResource: "sheet-layouts", withExtension: "json") else { return nil }
+        return try? SheetLayouts.load(from: url)
+    }()
+}
+
+/// Bundled shared/paper-layout.json: the frame of the self-grading question paper.
+enum PaperLayoutStore {
+    static let shared: SheetLayouts? = {
+        guard let url = Bundle.main.url(forResource: "paper-layout", withExtension: "json") else { return nil }
         return try? SheetLayouts.load(from: url)
     }()
 }

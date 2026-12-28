@@ -5,9 +5,23 @@ import UIKit
 enum ScanEvent {
     case nothing
     case seen(corners: [CGPoint], size: CGSize, holding: Bool)
-    /// A Gradal sheet whose answers cannot be read here: unknown code, or no sheet from the PC yet.
+    /// A Gradal sheet whose answers cannot be read here: unknown code, or no positions saved for it.
     case blocked(code: Int, known: Bool, corners: [CGPoint], size: CGSize)
     case accepted(read: SheetRead, jpeg: Data?, corners: [CGPoint], size: CGSize)
+    /// The question paper (CameraController.paper). .looking: a first read, not agreed yet; .agreed: two reads agree
+    /// (shown at once, while the still is taken); .held: the same page is still in view.
+    case page(read: SheetRead, state: PageState, corners: [CGPoint], size: CGSize)
+    /// The agreed page with its review copy.
+    case pageDone(read: SheetRead, image: GrayImage)
+    /// A question paper of another quiz.
+    case otherQuiz(corners: [CGPoint], size: CGSize)
+
+    enum PageState { case looking, agreed, held }
+}
+
+/// The question paper being graded: each printed layout's code and, by page, where its questions' bubbles are.
+struct PaperTarget {
+    let layouts: [Int: [[[[Double]]]]]
 }
 
 /// Encodes a grayscale image as JPEG (the straightened review sheet).
@@ -49,6 +63,8 @@ final class ScanGrids: @unchecked Sendable {
 /// The answers come from the video frame; the review copy from a full-resolution still taken right then
 /// (owner, 2026-10-25: the 1080p frame was too blurred to check a paper by), or from the frame if the still
 /// does not show the same paper.
+/// With `paper` it grades question papers instead: the layout is paper-layout.json, the barcode's
+/// version is the page, and nothing is read without a target, which setTarget gives for one student at a time.
 final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
     let session = AVCaptureSession()
     var onEvent: (@Sendable (ScanEvent) -> Void)?
@@ -68,7 +84,12 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     private var lastSeen: TimeInterval = 0
     private let photoOutput = AVCapturePhotoOutput()
     private var photoReady = false
+    private let paper: Bool
+    private var target: PaperTarget?
+    /// After a student's paper, the camera waits until it is taken away, so it is never read as the next student's.
+    private var waitGone = false
     private struct Pending {
+        let photo: Int64
         let read: SheetRead
         let frame: GrayImage
         let corners: [CGPoint]
@@ -76,9 +97,21 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     }
     private var pending: Pending?
 
-    init(layouts: SheetLayouts?) {
+    init(layouts: SheetLayouts?, paper: Bool = false) {
         self.layouts = layouts
+        self.paper = paper
         super.init()
+    }
+
+    /// nil: stop reading. afterPaper: a paper was just graded and may still be under the camera.
+    func setTarget(_ value: PaperTarget?, afterPaper: Bool = false) {
+        videoQueue.async { [self] in
+            target = value
+            waitGone = afterPaper && ProcessInfo.processInfo.systemUptime - lastSeen < 0.7
+            previousKey = nil
+            pending = nil
+            locked = false
+        }
     }
 
     func start() {
@@ -156,18 +189,32 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         }
     }
 
-    private func takeStill() {
+    private func stillSettings() -> AVCapturePhotoSettings {
         let settings = AVCapturePhotoSettings(format: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
         ])
         settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
         settings.photoQualityPrioritization = .balanced
-        photoOutput.capturePhoto(with: settings, delegate: self)
+        return settings
+    }
+
+    /// The agreed paper waits for its full-resolution still (or is finished from the frame without one).
+    private func hold(_ read: SheetRead, _ frame: GrayImage, _ corners: [CGPoint], _ size: CGSize) {
+        let settings = photoReady ? stillSettings() : nil
+        pending = Pending(photo: settings?.uniqueID ?? 0, read: read, frame: frame, corners: corners, size: size)
+        if let settings {
+            photoOutput.capturePhoto(with: settings, delegate: self)
+        } else {
+            finish(nil)
+        }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let still = error == nil ? photo.pixelBuffer.flatMap { Self.luma($0) } : nil
-        videoQueue.async { [self] in finish(still) }
+        let id = photo.resolvedSettings.uniqueID
+        videoQueue.async { [self] in
+            if pending?.photo == id { finish(still) }
+        }
     }
 
     /// The accepted paper's review copy: from the still when it shows the same paper, else from the frame.
@@ -181,6 +228,10 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         }
         let review = page ?? ReviewImage.warp(p.frame, p.read.homography, widthMm: layouts.page.widthMm,
                                              heightMm: layouts.page.heightMm)
+        if paper {
+            onEvent?(.pageDone(read: p.read, image: review))
+            return
+        }
         onEvent?(.accepted(read: p.read, jpeg: GrayJPEG.encode(review), corners: p.corners, size: p.size))
     }
 
@@ -211,14 +262,19 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         let now = ProcessInfo.processInfo.systemUptime
         guard let located = SheetReader.locate(gray, layouts) else {
             previousKey = nil
-            if locked && now - lastSeen > 0.7 { locked = false }
+            if now - lastSeen > 0.7 { locked = false }
+            if now - lastSeen > 0.3 { waitGone = false }      // a quick swap to the next student's paper
             onEvent?(.nothing)
             return
         }
         lastSeen = now
         if pending != nil { return }          // the still of the accepted paper is on its way
         let corners = located.corners.map { CGPoint(x: $0.x, y: $0.y) }
-        // Answers are read only at the quiz's own positions (quiz.sheet from the PC).
+        if paper {
+            readPage(gray, layouts, located, corners, size)
+            return
+        }
+        // Answers are read only at the quiz's own positions (quiz.sheet).
         guard let grid = grids.grid(for: located.code),
               let bubbles = grid.bubbles, bubbles.count >= grid.questionCount else {
             previousKey = nil
@@ -241,15 +297,43 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             previousKey = nil
             locked = true
             lockedId = paperId
-            pending = Pending(read: read, frame: gray, corners: corners, size: size)
-            if photoReady {
-                takeStill()
-            } else {
-                finish(nil)
-            }
+            hold(read, gray, corners, size)
         } else {
             previousKey = key
             onEvent?(.seen(corners: corners, size: size, holding: false))
         }
+    }
+
+    /// One frame of a question paper: its page's questions alone, at the quiz's own places.
+    private func readPage(_ gray: GrayImage, _ layouts: SheetLayouts, _ located: SheetReader.Located,
+                          _ corners: [CGPoint], _ size: CGSize) {
+        guard let target, !waitGone else {
+            onEvent?(.seen(corners: corners, size: size, holding: true))
+            return
+        }
+        guard let pages = target.layouts[located.code], located.version < pages.count else {
+            previousKey = nil
+            onEvent?(.otherQuiz(corners: corners, size: size))
+            return
+        }
+        let rows = pages[located.version]
+        let read = SheetReader.readBubbles(gray, layouts, located, questionCount: rows.count, questionBubbles: rows)
+        let pageId = "\(located.code)/\(located.version)"
+        if locked && pageId == lockedId {
+            onEvent?(.page(read: read, state: .held, corners: corners, size: size))
+            return
+        }
+        locked = false
+        let key = pageId + "|" + read.answers.joined(separator: ",")
+        guard key == previousKey else {
+            previousKey = key
+            onEvent?(.page(read: read, state: .looking, corners: corners, size: size))
+            return
+        }
+        previousKey = nil
+        locked = true
+        lockedId = pageId
+        onEvent?(.page(read: read, state: .agreed, corners: corners, size: size))
+        hold(read, gray, corners, size)
     }
 }

@@ -11,14 +11,15 @@ final class PreviewUIView: UIView {
 }
 
 struct CameraPreview: UIViewRepresentable {
-    let model: ScannerModel
+    let session: AVCaptureSession
+    let attach: (AVCaptureVideoPreviewLayer) -> Void
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
         view.backgroundColor = .black
-        view.previewLayer.session = model.camera.session
+        view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
-        model.previewLayer = view.previewLayer
+        attach(view.previewLayer)
         return view
     }
 
@@ -47,7 +48,7 @@ struct ScannerView: View {
     var body: some View {
         ZStack {
             // Camera and outline share one coordinate space, never mirrored.
-            CameraPreview(model: model)
+            CameraPreview(session: model.camera.session) { model.previewLayer = $0 }
                 .overlay(MarkerOutline(points: model.outline).stroke(Color.green, lineWidth: 4))
                 .environment(\.layoutDirection, .leftToRight)
                 .ignoresSafeArea()

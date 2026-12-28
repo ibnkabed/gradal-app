@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 /// The review copy of a scanned paper (owner, 2026-10-25): the whole page straightened at 8 px/mm with bilinear
 /// sampling, then its levels stretched so the paper is white and the ink black. Only for showing and printing;
@@ -57,6 +58,23 @@ enum ReviewImage {
         var out = image
         for i in out.pixels.indices { out.pixels[i] = table[Int(out.pixels[i])] }
         return out
+    }
+
+    /// The pages of a question paper as one tall image, page 1 on top.
+    static func column(_ pages: [GrayImage]) -> GrayImage? {
+        guard let first = pages.first, pages.allSatisfy({ $0.width == first.width }) else { return nil }
+        return GrayImage(width: first.width, height: pages.reduce(0) { $0 + $1.height }, pixels: pages.flatMap(\.pixels))
+    }
+
+    /// Page n (of count) of a tall image, as a JPEG of its own: a plain crop would go into a PDF uncompressed.
+    static func part(_ image: CGImage, _ n: Int, of count: Int) -> CGImage? {
+        let h = image.height / count
+        guard let crop = image.cropping(to: CGRect(x: 0, y: n * h, width: image.width, height: h)) else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else { return crop }
+        CGImageDestinationAddImage(dest, crop, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(dest), let provider = CGDataProvider(data: data as CFData) else { return crop }
+        return CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) ?? crop
     }
 
     static func cgImage(_ image: GrayImage) -> CGImage? {

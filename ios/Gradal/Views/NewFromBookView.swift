@@ -1,7 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A test from a book: the PDF, the pages, how many questions of each kind; the AI writes a draft to review.
+/// A test from a book in three steps: the book and its pages, the paper's parts, how the students answer; then the AI
+/// writes a draft to review.
 struct NewFromBookView: View {
     let onDone: (String) -> Void
     @EnvironmentObject private var store: Store
@@ -19,6 +20,9 @@ struct NewFromBookView: View {
     @State private var partsEdited = false
     @State private var classIds: [String] = []
     @State private var notes = ""
+    @State private var answerWay = AnswerWay.both
+    @State private var step = 1
+    @FocusState private var typing: Bool
     @State private var picking = false
     @State private var running = false
     @State private var lines: [String] = []
@@ -28,110 +32,47 @@ struct NewFromBookView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if ai.linked.isEmpty {
-                    Section {
-                        Text("اربط مزوّد ذكاء اصطناعي أولًا من «الإعدادات»: Gemini مجاني ويكفي.")
-                            .foregroundColor(.orange)
-                    }
+            CardPage {
+                Bar(share: Double(step) / 3).padding(.top, 4)
+                switch step {
+                case 1: bookStep
+                case 2: partsStep
+                default: waysStep
                 }
-                Section("الاختبار") {
-                    TextField("اسم الاختبار (مثال: اختبار الفترة الأولى)", text: $name)
-                    TextField("المادة", text: $subject)
-                    TextField("الصف", text: $grade)
-                    Picker("لغة الأسئلة", selection: $language) {
-                        Text("العربية").tag("ar")
-                        Text("English").tag("en")
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                Section {
-                    Picker("الكتاب", selection: $bookId) {
-                        Text("اختر").tag("")
-                        ForEach(store.db.books) { b in
-                            Text(b.name).tag(b.id)
-                        }
-                    }
-                    Button {
-                        picking = true
-                    } label: {
-                        Label("أضف كتاب PDF", systemImage: "doc.badge.plus")
-                    }
-                    if let book {
-                        Stepper("من صفحة \(pageFrom)", value: $pageFrom, in: 1...max(book.pages, 1))
-                        Stepper("إلى صفحة \(pageTo)", value: $pageTo, in: 1...max(book.pages, 1))
-                    }
-                } header: {
-                    Text("الكتاب")
-                } footer: {
-                    if let book {
-                        Text("في الكتاب \(countWord(book.pages, pagesForms)). أرقام الصفحات كما في الملف نفسه، وثلاثون صفحة على الأكثر.")
-                    }
-                }
-
-                Section {
-                    ForEach($parts) { $part in
-                        VStack(alignment: .leading, spacing: 6) {
-                            TextField("اسم القسم", text: $part.name)
-                                .font(.body.weight(.semibold))
-                                .onChange(of: part.name) { _, _ in partsEdited = true }
-                            Picker("النوع", selection: $part.kind) {
-                                Text("اختيار من متعدد").tag(Question.Kind.mcq)
-                                Text("صح أو خطأ").tag(Question.Kind.tf)
-                            }
-                            .pickerStyle(.segmented)
-                            Stepper("عدد الأسئلة: \(part.count)", value: $part.count, in: 1...60)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .onDelete { parts.remove(atOffsets: $0) }
-                    .onMove { parts.move(fromOffsets: $0, toOffset: $1) }
-                    Button {
-                        parts.append(PaperSection(name: language == "ar" ? "السؤال \(ordinal(parts.count + 1))" : "Part \(parts.count + 1)",
-                                                  kind: .mcq, count: 5))
-                        partsEdited = true
-                    } label: {
-                        Label("أضف قسمًا", systemImage: "plus")
-                    }
-                } header: {
-                    Text("الأقسام: " + countWord(parts.reduce(0) { $0 + $1.count }, questionsForms))
-                } footer: {
-                    Text("سمِّ كل قسم كما تريده في الورقة، واختر نوعه وعدد أسئلته. واسحب القسم لحذفه، والمجموع من \(SheetGeometry.minQuestions) إلى \(SheetGeometry.maxQuestions).")
-                }
-
-                Section("الفصول") {
-                    ClassPicker(selected: $classIds)
-                }
-
-                Section("ملاحظة للكاتب (اختياري)") {
-                    TextField("مثال: ركّز على المفاهيم لا على الأرقام", text: $notes, axis: .vertical)
-                }
-
-                if running || !lines.isEmpty || error != nil {
-                    Section {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                            Text(line).font(.callout)
-                        }
-                        if running {
-                            ProgressView()
-                        }
-                        if let error {
-                            Text(error).foregroundColor(.red)
-                        }
-                    }
-                }
+                if let error { Text(error).font(.callout).foregroundColor(Theme.red) }
             }
+            .disabled(running)
+            .buttonStyle(.plain)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("اختبار من كتاب")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("إلغاء") { dismiss() }
-                        .disabled(running)
+                    Button(step == 1 ? "إلغاء" : "السابق") {
+                        error = nil
+                        if step == 1 { dismiss() } else { step -= 1 }
+                    }
+                    .disabled(running)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("اكتب الأسئلة") { start() }
-                        .disabled(running || ai.linked.isEmpty || book == nil)
+                ToolbarItem(placement: .primaryAction) {
+                    Text("\(step) من 3").font(.subheadline).foregroundColor(Theme.muted)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("تم") { typing = false }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                BottomBar {
+                    if step < 3 {
+                        Button("التالي", action: next).buttonStyle(BigButtonStyle())
+                    } else {
+                        Button { start() } label: {
+                            if running { ProgressView().tint(.white) } else { Label("اكتب الأسئلة", systemImage: "sparkles") }
+                        }
+                        .buttonStyle(BigButtonStyle())
+                        .disabled(running || ai.linked.isEmpty)
+                    }
                 }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in
@@ -150,6 +91,159 @@ struct NewFromBookView: View {
                 if !partsEdited { parts = PaperSection.defaults(lang) }
             }
         }
+    }
+
+    // MARK: - The steps
+
+    @ViewBuilder
+    private var bookStep: some View {
+        if ai.linked.isEmpty {
+            Text("اربط مزوّد ذكاء اصطناعي أولًا من «الإعدادات»: Gemini مجاني ويكفي.").font(.callout).foregroundColor(Theme.amber)
+        }
+        CardTitle("من أي كتاب؟")
+        ForEach(store.db.books) { b in
+            Button {
+                bookId = b.id
+                pageFrom = 1
+                pageTo = min(b.pages, 10)
+            } label: {
+                WayRow(icon: "book.closed", title: b.name, note: countWord(b.pages, pagesForms), on: bookId == b.id)
+            }
+            .contextMenu {
+                Button("احذف الكتاب", role: .destructive) {
+                    store.deleteBook(b.id)
+                    if bookId == b.id { bookId = "" }
+                }
+            }
+        }
+        Button { picking = true } label: {
+            WayRow(icon: "plus", title: "أضف كتابًا PDF", note: "من ملفات الجوال")
+        }
+        if let book {
+            CardTitle("الصفحات")
+            HStack(spacing: 8) {
+                pageField("من", $pageFrom)
+                pageField("إلى", $pageTo)
+            }
+            Text("في الكتاب \(countWord(book.pages, pagesForms)). الأرقام كما في الملف نفسه، وثلاثون صفحة على الأكثر.")
+                .font(.footnote).foregroundColor(Theme.muted)
+        }
+        CardTitle("الاختبار")
+        TextField("اسم الاختبار (مثال: اختبار الوحدة الثالثة)", text: $name).focused($typing).modifier(CardField())
+        HStack(spacing: 8) {
+            TextField("المادة", text: $subject).focused($typing).modifier(CardField())
+            TextField("الصف", text: $grade).focused($typing).modifier(CardField())
+        }
+        Picker("لغة الأسئلة", selection: $language) {
+            Text("العربية").tag("ar")
+            Text("English").tag("en")
+        }
+        .pickerStyle(.segmented)
+        .padding(.top, 4)
+    }
+
+    private func pageField(_ label: String, _ value: Binding<Int>) -> some View {
+        HStack {
+            Text(label).foregroundColor(Theme.muted)
+            TextField(label, value: value, format: .number.grouping(.never))
+                .keyboardType(.numberPad)
+                .focused($typing)
+        }
+        .modifier(CardField())
+    }
+
+    @ViewBuilder
+    private var partsStep: some View {
+        CardTitle("أقسام الورقة: " + countWord(parts.reduce(0) { $0 + $1.count }, questionsForms))
+        ForEach($parts) { $part in
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        TextField("اسم القسم", text: $part.name)
+                            .font(.body.weight(.semibold))
+                            .focused($typing)
+                            .onChange(of: part.name) { _, _ in partsEdited = true }
+                        if parts.count > 1 {
+                            Button {
+                                parts.removeAll { $0.id == part.id }
+                                partsEdited = true
+                            } label: {
+                                Image(systemName: "trash").foregroundColor(Theme.red).frame(width: 44, height: 36)
+                            }
+                            .accessibilityLabel("احذف القسم")
+                        }
+                    }
+                    Picker("النوع", selection: $part.kind) {
+                        Text("اختيار من متعدد").tag(Question.Kind.mcq)
+                        Text("صح أو خطأ").tag(Question.Kind.tf)
+                    }
+                    .pickerStyle(.segmented)
+                    Stepper("عدد الأسئلة: \(part.count)", value: $part.count, in: 1...60)
+                }
+                .padding(14)
+            }
+        }
+        Button {
+            parts.append(PaperSection(name: language == "ar" ? "السؤال \(ordinal(parts.count + 1))" : "Part \(parts.count + 1)",
+                                      kind: .mcq, count: 5))
+            partsEdited = true
+        } label: {
+            Label("أضف قسمًا", systemImage: "plus")
+        }
+        .buttonStyle(BigButtonStyle(quiet: true))
+        Text("المجموع من \(SheetGeometry.minQuestions) إلى \(SheetGeometry.maxQuestions) سؤالًا.").font(.footnote).foregroundColor(Theme.muted)
+        CardTitle("ملاحظة للكاتب (اختياري)")
+        TextField("مثال: ركّز على المفاهيم لا على الأرقام", text: $notes, axis: .vertical)
+            .focused($typing)
+            .padding(.vertical, 12)
+            .modifier(CardField())
+    }
+
+    @ViewBuilder
+    private var waysStep: some View {
+        CardTitle("كيف يجيب الطلاب؟")
+        way(.questions, "doc.text", "على ورقة الأسئلة نفسها", "ورقة واحدة فيها الأسئلة والدوائر، وتختار الطالب عند التصحيح")
+        way(.sheet, "circle.grid.3x3", "على ورقة إجابة منفصلة", "الجوال يعرف الطالب من ورقته")
+        way(.both, "list.bullet", "الطريقتان", "تُجهَّز الورقتان وتختار عند التصحيح")
+        CardTitle("الفصول")
+        ClassChips(selected: $classIds)
+        if running || !lines.isEmpty {
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line).font(.callout) }
+                    if running { ProgressView() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+            }
+        }
+    }
+
+    private func way(_ value: AnswerWay, _ icon: String, _ title: String, _ note: String) -> some View {
+        Button { answerWay = value } label: { WayRow(icon: icon, title: title, note: note, on: answerWay == value) }
+    }
+
+    private var request: PaperRequest {
+        PaperRequest(name: name.trimmingCharacters(in: .whitespaces), subject: subject, grade: grade,
+                     language: language, classIds: classIds, bookId: bookId, pageFrom: pageFrom, pageTo: pageTo,
+                     mcq: parts.filter { $0.kind == .mcq }.reduce(0) { $0 + $1.count },
+                     tf: parts.filter { $0.kind == .tf }.reduce(0) { $0 + $1.count },
+                     notes: notes, sections: parts, answerWay: answerWay)
+    }
+
+    private func next() {
+        typing = false
+        error = nil
+        if step == 1 {
+            guard let book else { return error = "اختر الكتاب أولًا" }
+            if name.trimmingCharacters(in: .whitespaces).isEmpty { return error = "اكتب اسم الاختبار" }
+            if pageFrom < 1 || pageTo < pageFrom || pageTo > book.pages {
+                return error = "الصفحات من 1 إلى \(book.pages)، والأولى قبل الأخيرة"
+            }
+        } else if let book {
+            do { try ExamMaker.validate(request, bookPages: book.pages) } catch { return self.error = error.localizedDescription }
+        }
+        step += 1
     }
 
     /// Arabic ordinals for new parts' default names.
@@ -172,12 +266,7 @@ struct NewFromBookView: View {
 
     private func start() {
         guard let book else { return }
-        let request = PaperRequest(name: name.trimmingCharacters(in: .whitespaces), subject: subject, grade: grade,
-                                   language: language, classIds: classIds, bookId: book.id,
-                                   pageFrom: pageFrom, pageTo: pageTo,
-                                   mcq: parts.filter { $0.kind == .mcq }.reduce(0) { $0 + $1.count },
-                                   tf: parts.filter { $0.kind == .tf }.reduce(0) { $0 + $1.count },
-                                   notes: notes, sections: parts)
+        let request = self.request
         error = nil
         lines = []
         do {

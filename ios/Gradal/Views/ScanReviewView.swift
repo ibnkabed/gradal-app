@@ -65,7 +65,7 @@ struct ScanReviewView: View {
     private func renderGraded() {
         guard let quiz = store.quiz(quizId), let scan = current(),
               FileManager.default.fileExists(atPath: store.imageURL(scanId).path),
-              let cg = GradedPage.image(store.gradedPage(scan, quiz: quiz), bubbleRadiusMm: store.bubbleRadiusMm)
+              let cg = store.gradedImage(scan, quiz: quiz)
         else { return }
         image = UIImage(cgImage: cg)
     }
@@ -112,7 +112,7 @@ struct ScanReviewView: View {
                     Text(store.displayName(scan, quiz: quiz))
                         .foregroundColor(store.resolvedStudent(scan, quiz: quiz) == nil ? .orange : .secondary)
                 }
-                LabeledContent("الرقم المقروء", value: scan.gradalId.isEmpty ? "—" : scan.gradalId)
+                LabeledContent(scan.paperCode == nil ? "الرقم المقروء" : "رقم الطالب", value: scan.gradalId.isEmpty ? "—" : scan.gradalId)
                 LabeledContent("الدرجة",
                                value: "\(fmt(g.earned)) من \(fmt(g.possible)) (\(Int(percentOf(g.earned, g.possible).rounded()))٪)")
                 if scan.edited {

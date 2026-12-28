@@ -21,8 +21,8 @@ struct SkillClassPicker: View {
 /// «المهارات التي تحتاج إلى تعزيز»: each skill over the scanned papers, by fixed code (Exam/SkillRules.swift).
 struct SkillsView: View {
     let quizId: String
+    @State var classId = ""
     @EnvironmentObject private var store: Store
-    @State private var classId = ""
     @State private var byStudent = false
 
     var body: some View {

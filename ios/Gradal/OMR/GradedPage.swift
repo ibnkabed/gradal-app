@@ -22,7 +22,14 @@ enum GradedPage {
         var possible: Double
         var scoreLabel: String    // «Score» or «الدرجة», in the sheet's language
         var noImage: String       // shown where the photo would be
+        var place = Place.answerSheet
     }
+
+    /// Where the score and the points go: beside the bubbles of an answer sheet, or in the margin of a question paper,
+    /// whose first page alone carries the score.
+    enum Place { case answerSheet, questionPaperFirst, questionPaperNext }
+    static let paperScoreBox = CGRect(x: 86, y: 6, width: 38, height: 26)
+    static let paperPointsX = 194.3
 
     static let widthMm = 210.0, heightMm = 297.0
     static let letters = ["A", "B", "C", "D"]
@@ -65,7 +72,8 @@ enum GradedPage {
             }
             // the points, past the last choice (right of D, or left of it on a right-to-left sheet)
             let dir = last[0] >= first[0] ? 1.0 : -1.0
-            let at = CGPoint(x: last[0] + dir * (r + 2.1), y: last[1])
+            let at = page.place == .answerSheet ? CGPoint(x: last[0] + dir * (r + 2.1), y: last[1])
+                : CGPoint(x: paperPointsX, y: first[1])
             if counted {
                 text(ctx, number(q.earned), at: at, size: 2.6, color: q.earned > 0 ? green : red, bold: true)
             } else {
@@ -73,7 +81,8 @@ enum GradedPage {
             }
         }
 
-        let box = scoreBox
+        if page.place == .questionPaperNext { return }
+        let box = page.place == .answerSheet ? scoreBox : paperScoreBox
         let path = CGPath(roundedRect: box, cornerWidth: 2, cornerHeight: 2, transform: nil)
         ctx.addPath(path)
         ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.94))
@@ -118,6 +127,21 @@ enum GradedPage {
         ctx.translateBy(x: 0, y: CGFloat(H))
         ctx.scaleBy(x: pxPerMm, y: -pxPerMm)
         draw(ctx, page, bubbleRadiusMm: bubbleRadiusMm)
+        return ctx.makeImage()
+    }
+
+    /// The pages of one paper under each other, for the screen.
+    static func column(_ pages: [CGImage]) -> CGImage? {
+        guard pages.count > 1, let first = pages.first else { return pages.first }
+        let height = pages.reduce(0) { $0 + $1.height }
+        guard let ctx = CGContext(data: nil, width: first.width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        var top = height
+        for page in pages {
+            top -= page.height
+            ctx.draw(page, in: CGRect(x: 0, y: top, width: page.width, height: page.height))
+        }
         return ctx.makeImage()
     }
 

@@ -60,7 +60,7 @@ jobs:
           bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl install "$UDID" "$app"
           mkdir -p screenshots
-          for screen in quizzes detail students settings about draft skills next lesson priority; do
+          for screen in quizzes ways pick new detail reports quizskills papers paper students settings about draft skills next lesson priority; do
             xcrun simctl terminate "$UDID" "$bundle" || true
             xcrun simctl launch "$UDID" "$bundle" -demo "$screen"
             sleep 8
@@ -73,3 +73,35 @@ jobs:
         with:
           name: screenshots
           path: screenshots/
+
+  papers:
+    name: Draw the papers and read them back
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build OMRCheck
+        run: |
+          set -euo pipefail
+          (cd ios && xcodegen generate)
+          xcodebuild -project ios/Gradal.xcodeproj -scheme OMRCheck -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/omr-build" build
+
+      - name: Draw, mark and read back the question paper and the answer sheet
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/omr-build/Build/Products/Release/OMRCheck"
+          "$check" --paper-selftest shared/paper-layout.json papers
+          "$check" --sheet-selftest shared/sheet-layouts.json papers
+
+      - name: Upload the papers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: papers
+          path: papers/

@@ -259,6 +259,11 @@ enum AnswerSheetPDF {
         }
     }
 
+    /// The header strip alone, for the question paper (GradedPaperPDF).
+    static func header(_ ctx: CGContext, quiz: Quiz, settings: Settings, layout: SheetLayouts) {
+        drawHeader(ctx, layout.print.headerBox, settings: settings, quiz: quiz, logo: settings.headerLogo.flatMap { loadImage($0) })
+    }
+
     /// header_shapes(): a bordered strip, the school lines on the right, the quiz lines on the left,
     /// the school's logo (if any) in the middle.
     private static func drawHeader(_ ctx: CGContext, _ box: [Double], settings: Settings, quiz: Quiz, logo: CGImage?) {
@@ -417,7 +422,7 @@ enum AnswerSheetPDF {
     }
 
     /// The system font at `size` points; bold is the emphasized system font.
-    private static func systemFont(_ size: CGFloat, bold: Bool) -> CTFont {
+    static func systemFont(_ size: CGFloat, bold: Bool) -> CTFont {
         if bold {
             if let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil) { return font }
             if let base = CTFontCreateUIFontForLanguage(.system, size, nil),
@@ -430,7 +435,7 @@ enum AnswerSheetPDF {
     }
 
     /// A paragraph style whose base writing direction is right to left (Arabic) or left to right.
-    private static func paragraphStyle(rtl: Bool) -> CTParagraphStyle {
+    static func paragraphStyle(rtl: Bool) -> CTParagraphStyle {
         var direction: CTWritingDirection = rtl ? .rightToLeft : .leftToRight
         return withUnsafeBytes(of: &direction) { raw -> CTParagraphStyle in
             var setting = CTParagraphStyleSetting(spec: .baseWritingDirection,
