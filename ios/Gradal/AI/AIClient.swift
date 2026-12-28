@@ -32,6 +32,8 @@ final class AIClient: ObservableObject {
     @Published private(set) var linked: [LinkedProvider] = []
 
     private let session: URLSession
+    /// The longest text a provider was found to take (after an HTTP 413), so the next call starts from it.
+    private var textLimits: [String: Int] = [:]
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -86,7 +88,8 @@ final class AIClient: ObservableObject {
     // MARK: calls
 
     /// Asks the linked providers in order until one answers: (text, provider id). JSON mode is asked for
-    /// (not from Cerebras) and dropped when a model refuses it (HTTP 400); a 429 is retried once after 4 s.
+    /// (not from Cerebras) and dropped when a model refuses it (HTTP 400); a busy server
+    /// or a passing limit is asked again (HTTPFailure.retryIn), and a text too long (413) is cut to excerpts.
     func chat(_ messages: [[String: String]], jsonMode: Bool = true, exclude: Set<String> = [],
               temperature: Double = 0.7) async throws -> (text: String, provider: String) {
         let providers = linked.filter { !exclude.contains($0.id) }
@@ -96,12 +99,13 @@ final class AIClient: ObservableObject {
         var problems: [String] = []
         for entry in providers {
             guard let p = AIProviders.provider(entry.id), let key = Self.key(entry.id) else { continue }
-            var body: [String: Any] = ["model": entry.model, "messages": messages, "temperature": temperature]
+            var body: [String: Any] = ["model": entry.model, "messages": fitting(messages, p.id), "temperature": temperature]
             if jsonMode && p.id != "cerebras" {
                 body["response_format"] = ["type": "json_object"]
             }
-            attempts: for attempt in 0..<2 {
-                var waitFirst = false
+            var attempt = 0
+            attempts: while true {
+                var wait: Double = 0
                 do {
                     let reply = try await request(p.base + "/chat/completions", key: key, body: body, timeout: 180)
                     let text = Self.chatText(reply)
@@ -116,8 +120,15 @@ final class AIClient: ObservableObject {
                         body.removeValue(forKey: "response_format")   // some models refuse JSON mode: ask without it
                         continue attempts
                     }
-                    if e.code == 429 && attempt == 0 {
-                        waitFirst = true
+                    let half = min(textLimits[p.id] ?? .max, ExamMaker.textLength(messages)) / 2
+                    if e.code == 413 && half >= ExamMaker.smallestText {   // too long for this provider's plan
+                        textLimits[p.id] = half
+                        body["messages"] = fitting(messages, p.id)
+                        continue attempts
+                    }
+                    if let seconds = e.retryIn(attempt) {
+                        wait = seconds
+                        attempt += 1
                     } else {
                         let text = Self.errorText(e)
                         problems.append("\(p.name): \(text)")
@@ -128,27 +139,30 @@ final class AIClient: ObservableObject {
                     problems.append("\(p.name): \(Self.errorText(error))")
                     break attempts
                 }
-                if waitFirst {
-                    try await Task.sleep(nanoseconds: 4_000_000_000)
-                }
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             }
         }
         throw AIError("لم ينجح أي مزوّد: " + problems.joined(separator: "؛ "))
     }
 
-    /// Gemini's own API reads the PDF pages as images (scanned books, broken Arabic text layers).
-    func geminiPDF(_ pdf: Data, prompt: String) async throws -> String {
+    private func fitting(_ messages: [[String: String]], _ provider: String) -> [[String: String]] {
+        guard let limit = textLimits[provider] else { return messages }
+        var rng = SystemRandomNumberGenerator()
+        return ExamMaker.shorten(messages, to: limit, using: &rng)
+    }
+
+    /// Gemini's own API with images or a PDF (a book's pages, a class list) and a prompt.
+    func gemini(_ files: [Data], mime: String, prompt: String, missing: String) async throws -> String {
         guard let g = linked.first(where: { $0.id == "gemini" }), let key = Self.key("gemini") else {
-            throw AIError("هذا الكتاب صور لا نص فيها، ويقرؤه Gemini وحده: اربط Gemini من «الإعدادات».")
+            throw AIError(missing)
         }
         let model = g.model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? g.model
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw AIError("Gemini: " + Self.errorText(Unexpected()))
         }
+        let images: [[String: Any]] = files.map { ["inline_data": ["mime_type": mime, "data": $0.base64EncodedString()]] }
         let body: [String: Any] = [
-            "contents": [["parts": [["inline_data": ["mime_type": "application/pdf",
-                                                    "data": pdf.base64EncodedString()]],
-                                    ["text": prompt]]]],
+            "contents": [["parts": images + [["text": prompt]]]],
             "generationConfig": ["temperature": 0.2],
         ]
         var req = URLRequest(url: url)
@@ -157,21 +171,36 @@ final class AIClient: ObservableObject {
         req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        let reply: [String: Any]
-        do {
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            reply = try await send(req)
-        } catch {
-            throw AIError("Gemini: " + Self.errorText(error))
+        var reply: [String: Any]?
+        var attempt = 0
+        while reply == nil {
+            do {
+                if req.httpBody == nil { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
+                reply = try await send(req)
+            } catch {
+                guard let wait = (error as? HTTPFailure)?.retryIn(attempt) else { throw AIError("Gemini: " + Self.errorText(error)) }
+                attempt += 1
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            }
         }
-        let candidate = (reply["candidates"] as? [Any])?.first as? [String: Any]
+        let candidate = (reply?["candidates"] as? [Any])?.first as? [String: Any]
         let parts = (candidate?["content"] as? [String: Any])?["parts"] as? [Any] ?? []
         return parts.compactMap { ($0 as? [String: Any])?["text"] as? String }.joined()
     }
 
     // MARK: private
 
-    private struct HTTPFailure: Error { let code: Int }
+    private struct HTTPFailure: Error {
+        let code: Int
+        var retryAfter: Double?
+
+        /// How long to wait before asking again, or nil: a busy server (5xx) or a passing limit (429), twice at most.
+        func retryIn(_ attempt: Int) -> Double? {
+            guard attempt < 2, code == 429 || (500...599).contains(code) else { return nil }
+            if let retryAfter { return (0...60).contains(retryAfter) ? retryAfter + 1 : nil }
+            return attempt == 0 ? 4 : 12
+        }
+    }
     private struct Unexpected: Error {}
 
     private static func account(_ providerId: String) -> String { "ai.\(providerId)" }
@@ -217,7 +246,7 @@ final class AIClient: ObservableObject {
     private func send(_ req: URLRequest) async throws -> [String: Any] {
         let (data, response) = try await session.data(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw HTTPFailure(code: http.statusCode)
+            throw HTTPFailure(code: http.statusCode, retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init))
         }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Unexpected() }
         return obj
@@ -236,6 +265,8 @@ final class AIClient: ObservableObject {
             case 401, 403: return "المفتاح غير صحيح أو لا يملك صلاحية"
             case 429: return "انتهت الحصة المتاحة الآن، جرّب لاحقًا"
             case 402: return "الرصيد غير كافٍ"
+            case 413: return "النص أطول مما يقبله هذا المزوّد في خطتك: قلّل صفحات الاختبار، أو اربط Gemini"
+            case 500...599: return "خادم المزوّد مشغول الآن، جرّب بعد قليل"
             default: return "رفض المزوّد الطلب (\(e.code))"
             }
         }

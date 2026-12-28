@@ -3,11 +3,15 @@
 Everything lives on the iPhone, in `Application Support/Gradal/`:
 
 - `store.json`: classes, students, quizzes, scans, papers (questions written in Gradal), books, lessons, settings;
-- `books/<id>.pdf`: the textbooks the teacher added (id = first 8 bytes of the file's SHA-256, hex);
+- `books/<id>.pdf`: the textbooks the teacher added (id = first 8 bytes of the file's SHA-256, hex), kept whole whatever
+  their size (300 MB is tested on both phones): copied, read, backed up and restored piece by piece, never held in memory;
+- `texts/<bookId>-p<page>.txt`: a page without text of its own as Gemini transcribed it, kept so it is read once;
+- `store-damaged-<ms>.json`: a `store.json` that could not be read whole, kept as it was; the teacher is told once;
 - `scans/<id>.jpg`: each scanned sheet, straightened (8 px/mm grayscale, from a full-resolution still);
 - `prints/<quizId>/`: the printable PDFs, a cache rebuilt when the quiz, its classes or the settings change.
 
-A backup is a zip of `store.json`, `books/` and `scans/` (Settings → «انسخ بياناتك احتياطًا»). AI keys stay in the
+A backup is a zip of the folder without `prints/`. It is unpacked beside the data and checked, then the two are
+swapped, so a broken backup changes nothing (Settings → «انسخ بياناتك احتياطًا»). AI keys stay in the
 iPhone Keychain and are not in backups.
 
 ## Answer sheet
@@ -65,7 +69,8 @@ one JPEG.
   "pageFrom", "pageTo", "mcq", "tf", "notes",
   "answerWay": "questions" | "sheet" | "both" /* optional: which papers come first */ }, "questions": [ { "kind": "mcq", "text": "...", "options": [4], "answer": 0,
     "skill": "جمع الكسور", "reasons": ["", "...", "...", "..."] },
-  { "kind": "tf", "text": "...", "options": [], "answer": 0 } ], "providers": ["gemini"], "quizId": null }
+  { "kind": "tf", "text": "...", "options": [], "answer": 0 } ], "providers": ["gemini"], "quizId": null,
+  "note": "..." /* optional: the pages that could not be read */ }
 // Lesson. «الحصة القادمة» for one group; names no student. classId "" = all the test's classes.
 { "quizId": "...", "classId": "", "groupKey": "s:<skill>" | "m:<mistake>", "createdAt": "...", "skill": "...", "mistake": "",
   "size": 7, "activity": "...", "exercises": [ { "text": "...", "answer": "..." } ], "quiz": [ five mcq questions ] }
@@ -84,6 +89,11 @@ counts once. «أولوية المتابعة» ranks a class's active students o
 skill weak in tests in a row, falling, low average, missed tests, unsteady); a student with fewer than two papers is listed
 apart, not ranked. All limits and weights are in `InterventionConfig` (`ios/Gradal/Exam/InterventionRules.swift`, and
 `android/.../Intervention.kt`).
+
+**A book's pages.** Each chosen page is judged by itself: under `BookRules.minCharsPerPage` characters it has no text of
+its own and goes to Gemini as an image, at most ten in a call. When those cannot be read the test is written from the
+rest with a `note`, or refused if they are most of the pages. A provider that refuses a long text (HTTP 413) gets
+excerpts taken evenly from all of it.
 
 **Grading.** For question i: key[i] == "" → not counted; else possible += points[i]; earned += points[i] when the
 answer is exactly one letter and it is in key[i]. The newest scan per student counts.

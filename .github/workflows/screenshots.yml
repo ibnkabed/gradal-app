@@ -53,6 +53,18 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Put a 300 MB book through the app
+        run: |
+          set -euo pipefail
+          app=$(ls -d ios/build/Build/Products/Debug-iphonesimulator/Gradal.app)
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl install "$UDID" "$app"
+          xcrun simctl launch "$UDID" "$bundle" -check large-book
+          result="$(xcrun simctl get_app_container "$UDID" "$bundle" data)/Documents/large-book.txt"
+          for _ in $(seq 120); do [ -f "$result" ] && break; sleep 5; done
+          cat "$result"
+          grep -q '^PASSED' "$result"
+
       - name: Take the screenshots
         run: |
           set -euo pipefail
@@ -60,7 +72,7 @@ jobs:
           bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl install "$UDID" "$app"
           mkdir -p screenshots
-          for screen in quizzes ways pick new detail reports quizskills papers paper students settings about draft skills next lesson priority; do
+          for screen in quizzes ways pick new book note detail reports quizskills papers paper students settings about draft skills next lesson priority; do
             xcrun simctl terminate "$UDID" "$bundle" || true
             xcrun simctl launch "$UDID" "$bundle" -demo "$screen"
             sleep 8

@@ -7,6 +7,7 @@ enum Backup {
         case notBackup
         case nothingToSave
         case cannotRead
+        case cannotWrite
         case failed
 
         var errorDescription: String? {
@@ -14,6 +15,7 @@ enum Backup {
             case .notBackup: return "ليس هذا ملف نسخة احتياطية من Gradal"
             case .nothingToSave: return "لا توجد بيانات لنسخها بعد"
             case .cannotRead: return "تعذّرت قراءة ملف النسخة الاحتياطية"
+            case .cannotWrite: return "تعذّر حفظ النسخة الاحتياطية: تحقق من المساحة الفارغة في الجوال"
             case .failed: return "تعذّرت استعادة النسخة الاحتياطية، وبقيت البيانات كما كانت"
             }
         }
@@ -29,7 +31,6 @@ enum Backup {
         guard fm.fileExists(atPath: folder.appendingPathComponent("store.json").path) else {
             throw BackupError.nothingToSave
         }
-        var archive = ZipWriter()
         guard let walker = fm.enumerator(atPath: folder.path) else { throw BackupError.nothingToSave }
         var paths: [String] = []
         while let next = walker.nextObject() as? String {
@@ -54,13 +55,16 @@ enum Backup {
             if b == "store.json" { return false }
             return a < b
         }
-        for rel in paths {
-            let content = try Data(contentsOf: folder.appendingPathComponent(rel))
-            archive.add(rel, content)
-        }
         let out = fm.temporaryDirectory.appendingPathComponent("Gradal-backup-\(DayFormat.today()).zip")
         if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }
-        try archive.finish().write(to: out, options: .atomic)
+        do {
+            let archive = try ZipFileWriter(out)
+            for rel in paths { try archive.add(rel, file: folder.appendingPathComponent(rel)) }
+            try archive.finish()
+        } catch {
+            try? fm.removeItem(at: out)
+            throw BackupError.cannotWrite
+        }
         return out
     }
 
@@ -68,7 +72,7 @@ enum Backup {
     /// everything is written to a fresh folder first, and the data folder is swapped only when that succeeded.
     static func restore(_ zip: URL, into folder: URL) throws {
         let fm = FileManager.default
-        guard let data = try? Data(contentsOf: zip) else { throw BackupError.cannotRead }
+        guard let data = try? Data(contentsOf: zip, options: .alwaysMapped) else { throw BackupError.cannotRead }
         guard let reader = try? ZipReader(data),
               let storeData = try? reader.data("store.json"),
               let object = try? JSONSerialization.jsonObject(with: storeData),
@@ -97,9 +101,9 @@ enum Backup {
             for name in files {
                 let target = staging.appendingPathComponent(name)
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try reader.data(name).write(to: target)
+                try reader.extract(name, to: target)
             }
-            for dir in ["books", "scans", "prints"] {
+            for dir in ["books", "scans", "prints", "texts"] {
                 try fm.createDirectory(at: staging.appendingPathComponent(dir, isDirectory: true),
                                        withIntermediateDirectories: true)
             }

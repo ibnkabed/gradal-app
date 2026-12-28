@@ -1,13 +1,13 @@
 import Foundation
 import PDFKit
 
-/// A book's pages for the question writer (port of reference/books.py pages_text and pages_pdf). The text
-/// rules (Arabic fix, readability) are in ExamRules.swift (BookRules). Pages are 1-based and inclusive.
+/// A book's pages for the question writer. The text rules (Arabic fix, readability) are in ExamRules.swift (BookRules).
+/// Pages are 1-based and inclusive. PDFKit works from the file, so a large book is never held in memory.
 enum BookText {
-    static let maxPages = BookRules.maxPages
-
+    /// 0 for a file PDFKit cannot open, or one locked by a password.
     static func pageCount(_ url: URL) -> Int {
-        PDFDocument(url: url)?.pageCount ?? 0
+        guard let doc = PDFDocument(url: url), !doc.isLocked else { return 0 }
+        return doc.pageCount
     }
 
     private static func open(_ url: URL) throws -> PDFDocument {
@@ -15,29 +15,23 @@ enum BookText {
         return doc
     }
 
-    /// The text of pages a...b in the PDF's own order, and whether it is real text (false: scanned images,
-    /// so Gemini must read the pages itself).
-    static func text(_ url: URL, from a: Int, to b: Int) throws -> (text: String, readable: Bool) {
+    /// The text of each of the pages a...b in the PDF's own order; empty for a page that has none.
+    static func pages(_ url: URL, from a: Int, to b: Int) throws -> [String] {
         let doc = try open(url)
         try BookRules.checkRange(from: a, to: b, pages: doc.pageCount)
-        var chunks: [String] = []
-        for i in (a - 1)..<b {
-            chunks.append(doc.page(at: i)?.string ?? "")
-        }
-        let text = BookRules.tidy(chunks.joined(separator: "\n"))
-        return (text, BookRules.isReadable(text, pages: b - a + 1))
+        return (a...b).map { p in autoreleasepool { doc.page(at: p - 1)?.string ?? "" } }
     }
 
-    /// Pages a...b as a small PDF of their own (for Gemini).
-    static func subset(_ url: URL, from a: Int, to b: Int) throws -> Data {
+    /// The pages as JPEG images, for Gemini: a known small size, however heavy the pages are in the book.
+    static func images(_ url: URL, pages: [Int]) throws -> [Data] {
         let doc = try open(url)
-        try BookRules.checkRange(from: a, to: b, pages: doc.pageCount)
-        let out = PDFDocument()
-        for i in (a - 1)..<b {
-            guard let page = doc.page(at: i)?.copy() as? PDFPage else { continue }
-            out.insert(page, at: out.pageCount)
+        return try pages.map { p in
+            try autoreleasepool {
+                guard let page = doc.page(at: p - 1),
+                      let data = page.thumbnail(of: CGSize(width: 1240, height: 1754), for: .cropBox).jpegData(compressionQuality: 0.8)
+                else { throw BookError("تعذّرت قراءة صفحة \(p)") }
+                return data
+            }
         }
-        guard out.pageCount > 0, let data = out.dataRepresentation() else { throw BookError("تعذّر فتح ملف PDF") }
-        return data
     }
 }

@@ -19,20 +19,37 @@ struct StoreFile: Codable {
     var lessons: [Lesson] = []
     var settings = Settings()
 
+    /// Some of the file could not be read (never saved).
+    var lost = false
+
     enum CodingKeys: String, CodingKey { case classes, students, quizzes, scans, papers, books, lessons, settings }
 
     init() {}
 
+    /// One record of a list, nil when it is damaged, so it does not take the others with it.
+    private struct Record<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        classes = (try? c.decodeIfPresent([SchoolClass].self, forKey: .classes)) ?? []
-        students = (try? c.decodeIfPresent([Student].self, forKey: .students)) ?? []
-        quizzes = (try? c.decodeIfPresent([Quiz].self, forKey: .quizzes)) ?? []
-        scans = (try? c.decodeIfPresent([Scan].self, forKey: .scans)) ?? []
-        papers = (try? c.decodeIfPresent([Paper].self, forKey: .papers)) ?? []
-        books = (try? c.decodeIfPresent([Book].self, forKey: .books)) ?? []
-        lessons = (try? c.decodeIfPresent([Lesson].self, forKey: .lessons)) ?? []
+        var damaged = false
+        func list<T: Decodable>(_ key: CodingKeys) -> [T] {
+            let all = (try? c.decodeIfPresent([Record<T>].self, forKey: key)) ?? []
+            let good = all.compactMap(\.value)
+            if good.count < all.count { damaged = true }
+            return good
+        }
+        classes = list(.classes)
+        students = list(.students)
+        quizzes = list(.quizzes)
+        scans = list(.scans)
+        papers = list(.papers)
+        books = list(.books)
+        lessons = list(.lessons)
         settings = (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings()
+        lost = damaged
     }
 }
 
@@ -68,16 +85,20 @@ struct StoreError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Local store: Application Support/Gradal/ store.json, books/<id>.pdf, scans/<id>.jpg, prints/<quizId>/ (cache).
+/// Local store: Application Support/Gradal/ store.json, books/<id>.pdf, scans/<id>.jpg, prints/<quizId>/ (cache),
+/// texts/<bookId>-p<page>.txt (a page Gemini transcribed, kept because reading it costs a call).
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var db: StoreFile
+    /// What the teacher must know about their data (a damaged file, a save that failed), until they close it.
+    @Published var notice: String?
     /// Lessons being written now, so leaving their screen and coming back shows it.
     @Published var writingLessons: Set<String> = []
 
     let folder: URL
     private var imagesFolder: URL { folder.appendingPathComponent("scans", isDirectory: true) }
     private var booksFolder: URL { folder.appendingPathComponent("books", isDirectory: true) }
+    private var textsFolder: URL { folder.appendingPathComponent("texts", isDirectory: true) }
     private var printsFolder: URL { folder.appendingPathComponent("prints", isDirectory: true) }
 
     nonisolated static var dataFolder: URL {
@@ -92,16 +113,28 @@ final class Store: ObservableObject {
     }
 
     private func load() {
-        for dir in [folder, imagesFolder, booksFolder, printsFolder] {
+        for dir in [folder, imagesFolder, booksFolder, printsFolder, textsFolder] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        if let data = try? Data(contentsOf: folder.appendingPathComponent("store.json")),
-           let file = try? JSONDecoder().decode(StoreFile.self, from: data) {
-            db = file
-        } else {
-            db = StoreFile()
-        }
+        readFile()
         upgradeSheets()
+    }
+
+    private func readFile() {
+        let fm = FileManager.default
+        let url = folder.appendingPathComponent("store.json")
+        db = StoreFile()
+        guard fm.fileExists(atPath: url.path) else { return }
+        let file = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(StoreFile.self, from: $0) }
+        if let file { db = file }
+        if let file, !file.lost { return }
+        // a file that cannot be read whole is kept beside the new one, never written over
+        let kept = folder.appendingPathComponent("store-damaged-\(Int(Date().timeIntervalSince1970 * 1000)).json")
+        let saved: Bool
+        if file == nil { saved = (try? fm.moveItem(at: url, to: kept)) != nil } else { saved = (try? fm.copyItem(at: url, to: kept)) != nil }
+        notice = "ملف بياناتك تالف" + (file == nil ? "، فبدأ التطبيق ببيانات فارغة." : " في جزء منه، فلم يُقرأ ذلك الجزء.")
+            + (saved ? " وبقيت نسخة من الملف التالف في الجوال." : "") + " إن كانت عندك نسخة احتياطية فاستعدها من «الإعدادات»."
+        if file != nil && saved { save() }       // told once
     }
 
     /// Quizzes saved with an older sheet layout get their positions again (their printouts are made anew).
@@ -132,8 +165,11 @@ final class Store: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(db) else { return }
-        try? data.write(to: folder.appendingPathComponent("store.json"), options: .atomic)
+        do {
+            try JSONEncoder().encode(db).write(to: folder.appendingPathComponent("store.json"), options: .atomic)
+        } catch {
+            notice = "تعذّر حفظ بياناتك في الجوال. تحقق من المساحة الفارغة، ثم أعد ما فعلته."
+        }
     }
 
     func imageURL(_ scanId: String) -> URL {
@@ -507,31 +543,91 @@ final class Store: ObservableObject {
 
     // MARK: - Books
 
-    /// Copies a PDF the teacher picked into the app (the same file twice is kept once).
-    func addBook(from url: URL) throws -> Book {
+    /// Copies the whole PDF in, whatever its size (a school book reaches 300 MB): piece by piece to the disk, never
+    /// in memory. `progress`: the percent.
+    func addBook(from url: URL, progress: @escaping @MainActor (Int) -> Void = { _ in }) async throws -> Book {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        guard data.starts(with: Array("%PDF-".utf8)) else { throw StoreError(message: "الملف ليس PDF") }
-        let id = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        defer { try? fm.removeItem(at: tmp) }
+        let (id, size) = try await Task.detached(priority: .userInitiated) { try Self.copyBook(url, to: tmp, progress: progress) }.value
         if let existing = db.books.first(where: { $0.id == id }) { return existing }
-        try data.write(to: bookURL(id), options: .atomic)
-        let pages = BookText.pageCount(bookURL(id))
-        guard pages > 0 else {
-            try? FileManager.default.removeItem(at: bookURL(id))
-            throw StoreError(message: "تعذّر فتح ملف PDF")
+        let pages = await Task.detached(priority: .userInitiated) { BookText.pageCount(tmp) }.value
+        guard pages > 0 else { throw StoreError(message: "تعذّر فتح ملف PDF: قد يكون تالفًا أو محميًا بكلمة مرور") }
+        if let existing = db.books.first(where: { $0.id == id }) { return existing }
+        do {
+            try? fm.removeItem(at: bookURL(id))
+            try fm.moveItem(at: tmp, to: bookURL(id))
+        } catch {
+            throw StoreError(message: "تعذّر حفظ الكتاب في الجوال")
         }
-        let name = url.deletingPathExtension().lastPathComponent
-        let book = Book(id: id, name: name, pages: pages, size: data.count, addedAt: Stamp.now())
+        let book = Book(id: id, name: url.deletingPathExtension().lastPathComponent, pages: pages, size: size, addedAt: Stamp.now())
         db.books.append(book)
         save()
         return book
     }
 
+    /// Screenshot mode: a book in the list, without its file.
+    func addDemoBook(_ book: Book) { db.books.append(book) }
+
+    /// The PDF in `out`; returns the book's id, from its SHA-256, and its size.
+    nonisolated private static func copyBook(_ url: URL, to out: URL, progress: @escaping @MainActor (Int) -> Void) throws -> (String, Int) {
+        let noSpace = StoreError(message: "لا تكفي المساحة الفارغة في الجوال")
+        let total = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let free = (try? out.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage ?? 0
+        if free > 0 && Int64(total) > free { throw noSpace }
+        guard let input = try? FileHandle(forReadingFrom: url) else { throw StoreError(message: "تعذّر فتح الملف") }
+        defer { try? input.close() }
+        FileManager.default.createFile(atPath: out.path, contents: nil)
+        do {
+            let output = try FileHandle(forWritingTo: out)
+            defer { try? output.close() }
+            var sha = SHA256()
+            var done = 0, shown = -1
+            var more = true
+            while more {
+                try autoreleasepool {
+                    guard let piece = try input.read(upToCount: 1 << 20), !piece.isEmpty else { more = false; return }
+                    if done == 0 && !piece.starts(with: Array("%PDF-".utf8)) { throw StoreError(message: "الملف ليس PDF") }
+                    sha.update(data: piece)
+                    try output.write(contentsOf: piece)
+                    done += piece.count
+                }
+                let percent = total > 0 ? min(done * 100 / total, 100) : 0
+                if percent != shown {
+                    shown = percent
+                    Task { @MainActor in progress(percent) }
+                }
+            }
+            if done == 0 { throw StoreError(message: "الملف فارغ") }
+            return (sha.finalize().prefix(8).map { String(format: "%02x", $0) }.joined(), done)
+        } catch let e as StoreError {
+            throw e
+        } catch {
+            throw (error as NSError).code == NSFileWriteOutOfSpaceError ? noSpace
+                : StoreError(message: "انقطعت قراءة الملف. نزّله في الجوال أولًا ثم أضفه.")
+        }
+    }
+
     func deleteBook(_ id: String) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: textsFolder.path)) ?? [] where name.hasPrefix("\(id)-p") {
+            try? FileManager.default.removeItem(at: textsFolder.appendingPathComponent(name))
+        }
         db.books.removeAll { $0.id == id }
         try? FileManager.default.removeItem(at: bookURL(id))
         save()
+    }
+
+    private func pageURL(_ bookId: String, _ page: Int) -> URL { textsFolder.appendingPathComponent("\(bookId)-p\(page).txt") }
+
+    /// A page Gemini transcribed, kept for every test that has it.
+    func pageText(_ bookId: String, _ page: Int) -> String? { try? String(contentsOf: pageURL(bookId, page), encoding: .utf8) }
+
+    func savePageText(_ bookId: String, _ page: Int, _ text: String) {
+        guard db.books.contains(where: { $0.id == bookId }) else { return }
+        try? text.write(to: pageURL(bookId, page), atomically: true, encoding: .utf8)
     }
 
     // MARK: - Students
@@ -904,15 +1000,18 @@ final class Store: ObservableObject {
 
     // MARK: - Backup
 
-    func exportBackup() throws -> URL {
+    /// Off the main thread: the books in a backup are large.
+    func exportBackup() async throws -> URL {
         save()
-        return try Backup.export(folder: folder)
+        let folder = folder
+        return try await Task.detached(priority: .userInitiated) { try Backup.export(folder: folder) }.value
     }
 
-    func restoreBackup(_ url: URL) throws {
+    func restoreBackup(_ url: URL) async throws {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        try Backup.restore(url, into: folder)
+        let folder = folder
+        try await Task.detached(priority: .userInitiated) { try Backup.restore(url, into: folder) }.value
         load()
     }
 }

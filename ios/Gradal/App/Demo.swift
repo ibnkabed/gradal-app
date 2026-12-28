@@ -39,7 +39,7 @@ enum Demo {
         case "skills": return .skills(id)
         case "next": return .nextLesson(id)
         case "lesson": return .lesson(id)
-        case "draft": return .draft(id)
+        case "draft", "note": return .draft(id)
         case "priority": return .priority(id)
         case "paper": return .print(id)
         default: return .quiz(id)
@@ -64,8 +64,9 @@ enum Demo {
         _ = try? store.pasteStudents(names1.joined(separator: "\n"), className: "٣/١")
         _ = try? store.pasteStudents(names2.joined(separator: "\n"), className: "٣/٢")
         let classIds = store.db.classes.map(\.id)
-        if ["skills", "next", "lesson", "draft", "ways", "pick", "quizskills", "papers", "paper"].contains(screen) { return seedSkills(store, classIds: classIds) }
+        if ["skills", "next", "lesson", "draft", "note", "ways", "pick", "quizskills", "papers", "paper"].contains(screen) { return seedSkills(store, classIds: classIds) }
         if screen == "priority" { return seedPriority(store, classId: classIds[0]) }
+        if screen == "book" { store.addDemoBook(Book(id: "demo", name: "العلوم، الصف السادس", pages: 248, size: 300_000_000, addedAt: Stamp.now())) }
         let letters = ["A", "B", "C", "D"]
         let key = (0..<20).map { letters[($0 * 7 + 3) % 4] }
         guard let quiz = try? store.saveManualQuiz(id: nil, name: "اختبار الفترة الأولى", subject: "الرياضيات",
@@ -133,8 +134,9 @@ enum Demo {
                                    classIds: classIds, bookId: "", pageFrom: 1, pageTo: 1, mcq: choices, tf: truths.count, notes: "",
                                    sections: [PaperSection(name: "اختر الإجابة الصحيحة", kind: .mcq, count: choices),
                                               PaperSection(name: "ضع علامة صح أو خطأ", kind: .tf, count: truths.count)])
-        let paper = Paper(createdAt: Stamp.now(), request: request, questions: questions, providers: [], quizId: nil)
-        if screen == "draft" {
+        let paper = Paper(createdAt: Stamp.now(), request: request, questions: questions, providers: [], quizId: nil,
+                          note: screen == "note" ? "لم تدخل في هذه الأسئلة صفحات بلا نص مقروء: 14–15. Gemini: انتهت الحصة المتاحة الآن، جرّب لاحقًا" : nil)
+        if screen == "draft" || screen == "note" {
             store.saveDraft(paper)
             openQuiz = paper.id
             return

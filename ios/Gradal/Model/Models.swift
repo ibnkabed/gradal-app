@@ -369,6 +369,7 @@ struct Paper: Codable, Identifiable, Hashable {
     var questions: [Question]     // multiple choice first, then true/false
     var providers: [String]       // which AI providers wrote / reviewed it
     var quizId: String?           // set on approval
+    var note: String?             // what the teacher must know of the writing: pages that could not be read
 }
 
 /// One exercise of a lesson, with its answer (for the teacher's copy only).

@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var restoring = false
     @State private var backupMessage: String?
     @State private var confirmRestore: URL?
+    @State private var busy = false          // a backup is being written or restored: the books in it are large
 
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -74,17 +75,25 @@ struct SettingsView: View {
                             titleVisibility: .visible) {
             Button("استعدها", role: .destructive) {
                 if let url = confirmRestore {
-                    do {
-                        try store.restoreBackup(url)
+                    backup("تُستعاد النسخة الاحتياطية…") {
+                        try await store.restoreBackup(url)
                         settings = store.db.settings
-                        backupMessage = "استُعيدت النسخة الاحتياطية."
-                    } catch {
-                        backupMessage = error.localizedDescription
+                        return "استُعيدت النسخة الاحتياطية."
                     }
                 }
                 confirmRestore = nil
             }
             Button("إلغاء", role: .cancel) { confirmRestore = nil }
+        }
+    }
+
+    private func backup(_ what: String, _ work: @escaping @MainActor () async throws -> String?) {
+        if busy { return }
+        busy = true
+        backupMessage = what
+        Task {
+            do { backupMessage = try await work() } catch { backupMessage = error.localizedDescription }
+            busy = false
         }
     }
 
@@ -150,10 +159,9 @@ struct SettingsView: View {
     private var backupPart: some View {
         Section {
             Button {
-                do {
-                    shared = SharedFile(url: try store.exportBackup())
-                } catch {
-                    backupMessage = error.localizedDescription
+                backup("تُجهَّز النسخة الاحتياطية…") {
+                    shared = SharedFile(url: try await store.exportBackup())
+                    return nil
                 }
             } label: {
                 Label("انسخ بياناتك احتياطًا", systemImage: "externaldrive.badge.icloud")
@@ -164,7 +172,10 @@ struct SettingsView: View {
                 Label("استعد نسخة احتياطية", systemImage: "arrow.counterclockwise")
             }
             if let backupMessage {
-                Text(backupMessage).font(.callout)
+                HStack(spacing: 8) {
+                    if busy { ProgressView() }
+                    Text(backupMessage).font(.callout)
+                }
             }
         } footer: {
             Text("كل بياناتك في هذا الجوال وحده: الكتب والاختبارات والطلاب والأوراق الممسوحة. احفظ نسخة في «الملفات» أو iCloud Drive من حين لآخر.")

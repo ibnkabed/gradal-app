@@ -83,9 +83,24 @@ enum BookRules {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// False when the pages are (mostly) scanned images: then Gemini reads the PDF itself.
-    static func isReadable(_ text: String, pages: Int) -> Bool {
-        Double(text.unicodeScalars.count) >= Double(minCharsPerPage) * Double(pages) * 0.5
+    /// Under this a page holds nothing to ask about: a page number, a running title.
+    static let emptyPage = 40
+    /// Page images sent to Gemini in one call.
+    static let imagesPerCall = 10
+
+    /// Which of the pages (by index) have almost no text of their own: scanned, or drawn as shapes. Judged page
+    /// by page, because one full page would hide many empty ones in the whole range.
+    static func unreadPages(_ pages: [String]) -> [Int] {
+        pages.indices.filter { tidy(pages[$0]).unicodeScalars.count < minCharsPerPage }
+    }
+
+    /// Page numbers as the teacher reads them: «20–23، 27».
+    static func pageList(_ pages: [Int]) -> String {
+        var runs: [(Int, Int)] = []
+        for p in pages.sorted() {
+            if let last = runs.last, last.1 == p - 1 { runs[runs.count - 1].1 = p } else { runs.append((p, p)) }
+        }
+        return runs.map { $0.0 == $0.1 ? "\($0.0)" : "\($0.0)–\($0.1)" }.joined(separator: "، ")
     }
 }
 
@@ -105,8 +120,16 @@ enum ExamMaker {
         "en": [.mcq: "Multiple Choice", .tf: "True or False"],
     ]
 
-    static let transcribePrompt = "Transcribe all the text of these pages faithfully, in their original "
-        + "language and reading order. Plain text only, no commentary."
+    static let pageMark = "[[page]]"
+    static let transcribePrompt = "Each image is one page of a book. Transcribe all the text of every page faithfully, in its original language "
+        + "and reading order, in the order of the images. Before each page write a line holding only \(pageMark), even when the page has no text. "
+        + "Plain text only, no commentary."
+
+    /// The transcription of `count` page images, one text each; nil when the marks do not match the pages.
+    static func splitPages(_ reply: String, count: Int) -> [String]? {
+        let parts = reply.components(separatedBy: pageMark).dropFirst().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return parts.count == count ? parts : nil
+    }
 
     private static let banned = #"(all of the above|none of the above|جميع ما سبق|كل ما سبق|لا شيء مما سبق|جميع الإجابات)"#
 
@@ -181,6 +204,48 @@ enum ExamMaker {
                 + mistakes.prefix(60).map { "- \($0)" }.joined(separator: "\n")
         }
         return head + (ar ? "\n\nنص الصفحات:\n" : "\n\nThe pages:\n") + text
+    }
+
+    // MARK: a text longer than a provider takes
+
+    /// What comes before the pages' text in the prompts, and what tells the model that it reads excerpts.
+    private static let cutAr = "(هذه مقتطفات من النص كله لطوله، فلا تعدّ غياب معلومة عنها خطأ)\n"
+    private static let cutEn = "(These are excerpts of a longer text; do not count a missing detail as a mistake.)\n"
+    private static let textMarks = [("\n\nنص الصفحات:\n", cutAr), ("\n\nThe pages:\n", cutEn), ("\n\nالنص:\n", cutAr), ("\n\nThe text:\n", cutEn)]
+    static let smallestText = 2500
+    private static let excerpt = 1500
+
+    private static func textStart(_ messages: [[String: String]]) -> (at: String.Index, cut: String)? {
+        guard let user = messages.last?["content"] else { return nil }
+        for (mark, cut) in textMarks { if let r = user.range(of: mark) { return (r.upperBound, cut) } }
+        return nil
+    }
+
+    /// The length of the pages' text in a prompt; 0 when it carries none.
+    static func textLength(_ messages: [[String: String]]) -> Int {
+        guard let user = messages.last?["content"], let start = textStart(messages) else { return 0 }
+        return user[start.at...].unicodeScalars.count
+    }
+
+    /// The prompt with excerpts from the whole text, at most `limit` characters, for a provider that takes no more.
+    static func shorten<G: RandomNumberGenerator>(_ messages: [[String: String]], to limit: Int, using rng: inout G) -> [[String: String]] {
+        guard var last = messages.last, let user = last["content"], let start = textStart(messages),
+              textLength(messages) > limit else { return messages }
+        last["content"] = user[..<start.at] + start.cut
+            + excerpts(String(user[start.at...]), limit: limit, using: &rng)
+        return messages.dropLast() + [last]
+    }
+
+    /// Pieces taken evenly from the whole text, each at a random place of its share, so another call sees others.
+    static func excerpts<G: RandomNumberGenerator>(_ text: String, limit: Int, using rng: inout G) -> String {
+        let all = Array(text.unicodeScalars)
+        if all.count <= limit { return text }
+        let n = max(limit / excerpt, 1)
+        let size = limit / n, share = all.count / n
+        return (0..<n).map { i -> String in
+            let at = i * share + Int.random(in: 0...(share - size), using: &rng)
+            return String(String.UnicodeScalarView(all[at..<(at + size)]))
+        }.joined(separator: "\n…\n")
     }
 
     /// The second provider's review: it lists the faulty questions by number (1-based).

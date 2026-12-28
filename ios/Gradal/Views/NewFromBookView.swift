@@ -25,6 +25,8 @@ struct NewFromBookView: View {
     @FocusState private var typing: Bool
     @State private var picking = false
     @State private var running = false
+    @State private var adding: Int?          // the percent of a book being added
+    @State private var deleting: Book?
     @State private var lines: [String] = []
     @State private var error: String?
 
@@ -77,16 +79,31 @@ struct NewFromBookView: View {
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in
                 guard case .success(let url) = result else { return }
-                do {
-                    let b = try store.addBook(from: url)
-                    bookId = b.id
-                    pageFrom = 1
-                    pageTo = min(b.pages, 10)
-                } catch {
-                    self.error = error.localizedDescription
+                error = nil
+                adding = 0
+                Task {
+                    do {
+                        let b = try await store.addBook(from: url) { if adding != nil { adding = $0 } }
+                        bookId = b.id
+                        pageFrom = 1
+                        pageTo = min(b.pages, 10)
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                    adding = nil
                 }
             }
             .interactiveDismissDisabled(running)
+            .confirmationDialog("حذف «\(deleting?.name ?? "")» من التطبيق؟", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { b in
+                Button("احذف الكتاب", role: .destructive) {
+                    store.deleteBook(b.id)
+                    if bookId == b.id { bookId = "" }
+                }
+            } message: { _ in
+                Text("تبقى اختباراتك التي كُتبت منه، ويبقى ملفك الأصلي كما هو.")
+            }
+            .onAppear { if Demo.screen == "book", let b = store.db.books.first { bookId = b.id } }
             .onChange(of: language) { _, lang in
                 if !partsEdited { parts = PaperSection.defaults(lang) }
             }
@@ -111,22 +128,23 @@ struct NewFromBookView: View {
             }
             .contextMenu {
                 Button("احذف الكتاب", role: .destructive) {
-                    store.deleteBook(b.id)
-                    if bookId == b.id { bookId = "" }
+                    deleting = b
                 }
             }
         }
         Button { picking = true } label: {
-            WayRow(icon: "plus", title: "أضف كتابًا PDF", note: "من ملفات الجوال")
+            WayRow(icon: "plus", title: "أضف كتابًا PDF", note: adding.map { "يُحفظ الكتاب كاملًا: \($0)٪" } ?? "من ملفات الجوال، مهما كان حجمه")
         }
+        .disabled(adding != nil)
         if let book {
             CardTitle("الصفحات")
             HStack(spacing: 8) {
                 pageField("من", $pageFrom)
                 pageField("إلى", $pageTo)
             }
-            Text("في الكتاب \(countWord(book.pages, pagesForms)). الأرقام كما في الملف نفسه، وثلاثون صفحة على الأكثر.")
+            Text("في الكتاب \(countWord(book.pages, pagesForms)). الأرقام كما في الملف نفسه، وثلاثون صفحة على الأكثر. والكتاب محفوظ كاملًا، ولا يُرسل إلى الذكاء الاصطناعي إلا ما تختاره.")
                 .font(.footnote).foregroundColor(Theme.muted)
+            Button("احذف الكتاب") { deleting = book }.font(.callout).foregroundColor(Theme.red)
         }
         CardTitle("الاختبار")
         TextField("اسم الاختبار (مثال: اختبار الوحدة الثالثة)", text: $name).focused($typing).modifier(CardField())
@@ -279,12 +297,12 @@ struct NewFromBookView: View {
         Task {
             defer { running = false }
             do {
-                let result = try await ExamMaker.write(request, bookURL: store.bookURL(book.id), ai: ai) { line in
+                let result = try await ExamMaker.write(request, store: store, ai: ai) { line in
                     lines.append(line)
                 }
                 let paper = Paper(createdAt: Stamp.now(), request: request,
                                   questions: Self.assign(result.questions, to: request.parts),
-                                  providers: result.providers, quizId: nil)
+                                  providers: result.providers, quizId: nil, note: result.note)
                 store.saveDraft(paper)
                 onDone(paper.id)
             } catch {

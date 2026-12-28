@@ -38,16 +38,16 @@ extension ExamMaker {
     }
 
     /// Writes the questions (MCQ first, then true/false); progress gets Arabic status lines. Returns the
-    /// questions and the ids of the providers that wrote or reviewed them.
+    /// questions, the ids of the providers that wrote or reviewed them, and a note when pages could not be read.
     @MainActor
-    static func write(_ request: PaperRequest, bookURL: URL, ai: AIClient,
-                      progress: @escaping (String) -> Void) async throws -> (questions: [Question], providers: [String]) {
+    static func write(_ request: PaperRequest, store: Store, ai: AIClient,
+                      progress: @escaping (String) -> Void) async throws -> (questions: [Question], providers: [String], note: String?) {
         if running { throw ExamError("اختبار آخر يُكتب الآن، انتظره") }
         running = true
         defer { running = false }
         let req = normalized(request)
         do {
-            return try await run(req, bookURL: bookURL, ai: ai, progress: progress)
+            return try await run(req, store: store, ai: ai, progress: progress)
         } catch let e as ExamError {
             throw e
         } catch let e as AIError {
@@ -62,10 +62,13 @@ extension ExamMaker {
     }
 
     @MainActor
-    private static func run(_ req: PaperRequest, bookURL: URL, ai: AIClient,
-                            progress: @escaping (String) -> Void) async throws -> (questions: [Question], providers: [String]) {
+    private static func run(_ req: PaperRequest, store: Store, ai: AIClient,
+                            progress: @escaping (String) -> Void) async throws -> (questions: [Question], providers: [String], note: String?) {
         progress("أقرأ صفحات الكتاب…")
-        let text = try await sourceText(req, bookURL: bookURL, ai: ai, progress: progress)
+        let (text, note) = try await sourceText(req, store: store, progress: progress) { images in
+            try await ai.gemini(images, mime: "image/jpeg", prompt: transcribePrompt,
+                                missing: "هذه الصفحات صور لا نص فيها، ويقرؤها Gemini وحده: اربط Gemini من «الإعدادات».")
+        }
         let want: [Question.Kind: Int] = [.mcq: req.mcq, .tf: req.tf]
         let kinds: [Question.Kind] = [.mcq, .tf]
         func missing(_ have: [Question]) -> [Question.Kind: Int] {
@@ -132,29 +135,49 @@ extension ExamMaker {
             progress("كُتب \(items.count) سؤالًا، أقل من المطلوب: أكمل الباقي يدويًا في المراجعة")
         }
         progress("جاهز للمراجعة")
-        return (items, Array(Set(used)).sorted())
+        return (items, Array(Set(used)).sorted(), note)
     }
 
-    /// The pages' text, cut to maxText; scanned pages are transcribed by Gemini.
+    /// The chosen pages' text, cut to maxText; the pages without text of their own go to `transcribe` as images, each
+    /// once. The note names the pages that could not be read.
     @MainActor
-    private static func sourceText(_ req: PaperRequest, bookURL: URL, ai: AIClient,
-                                   progress: @escaping (String) -> Void) async throws -> String {
+    static func sourceText(_ req: PaperRequest, store: Store, progress: @escaping (String) -> Void,
+                           transcribe: ([Data]) async throws -> String) async throws -> (text: String, note: String?) {
+        let url = store.bookURL(req.bookId), book = req.bookId
         let a = req.pageFrom, b = req.pageTo
-        let read = try await Task.detached(priority: .userInitiated) {
-            try BookText.text(bookURL, from: a, to: b)
-        }.value
-        var text = read.text
-        if !read.readable {
-            progress("صفحات الكتاب صور: يقرؤها Gemini…")
-            let pdf = try await Task.detached(priority: .userInitiated) {
-                try BookText.subset(bookURL, from: a, to: b)
-            }.value
-            text = try await ai.geminiPDF(pdf, prompt: transcribePrompt)
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count < 200 {
-                throw ExamError("لم يُستخرج نص كافٍ من هذه الصفحات")
-            }
+        var texts = try await Task.detached(priority: .userInitiated) { try BookText.pages(url, from: a, to: b) }.value
+        let unread = BookRules.unreadPages(texts)
+        var todo: [Int] = []
+        for i in unread {
+            if let kept = store.pageText(book, a + i) { texts[i] = kept } else { todo.append(i) }
         }
-        return String(String.UnicodeScalarView(text.unicodeScalars.prefix(maxText)))
+        var left = todo
+        var note: String?
+        do {
+            for start in stride(from: 0, to: todo.count, by: BookRules.imagesPerCall) {
+                let part = Array(todo[start..<min(start + BookRules.imagesPerCall, todo.count)])
+                let numbers = part.map { a + $0 }
+                progress("يقرأ Gemini الصفحات المصوّرة: \(BookRules.pageList(numbers))…")
+                let images = try await Task.detached(priority: .userInitiated) { try BookText.images(url, pages: numbers) }.value
+                let reply = try await transcribe(images)
+                if let split = splitPages(reply, count: part.count) {
+                    for (i, page) in zip(part, split) {
+                        texts[i] = page
+                        store.savePageText(book, a + i, page)
+                    }
+                } else {
+                    texts[part[0]] = reply.replacingOccurrences(of: pageMark, with: "")
+                }
+                left.removeAll(where: part.contains)
+            }
+        } catch let e as AIError {
+            // most of the pages are missing: no test from the little that is left
+            if left.filter({ BookRules.tidy(texts[$0]).unicodeScalars.count < BookRules.emptyPage }).count * 2 > texts.count { throw e }
+            note = "لم تدخل في هذه الأسئلة صفحات بلا نص مقروء: \(BookRules.pageList(left.map { a + $0 })). " + e.message
+        }
+        let text = String(String.UnicodeScalarView(BookRules.tidy(texts.joined(separator: "\n")).unicodeScalars.prefix(maxText)))
+        if text.unicodeScalars.count < (unread.isEmpty ? 60 : 200) { throw ExamError("لم يُستخرج نص كافٍ من هذه الصفحات") }
+        return (text, note)
     }
 
     /// One writing call: asks for `need`, keeps the questions that pass the checks, are not repeats of `have`
