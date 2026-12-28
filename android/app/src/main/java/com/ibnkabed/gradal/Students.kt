@@ -1,12 +1,12 @@
 package com.ibnkabed.gradal
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -18,9 +18,81 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-/** Class lists: imported from Noor's Excel or PDF export, pasted, or one by one; each student with a 3-digit ID printed on his sheet. */
+/** The class lists, and who needs the teacher first. */
 @Composable
 fun StudentsScreen(app: AppState) {
+    val store = app.store
+    val version = store.version
+    var adding by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var confirmYear by remember { mutableStateOf(false) }
+    if (adding) { AddStudentsScreen(app) { adding = false }; return }
+    val classes = store.activeClasses
+    // the first three over all the classes, the strongest signals first
+    val first = remember(version) { classes.flatMap { c -> store.priorities(c.id).ranked.take(3).map { it to c.id } }.sortedByDescending { it.first.score }.take(3) }
+    Column(Modifier.fillMaxSize()) {
+        Title("الطلاب") {
+            IconButton({ adding = true }) { Icon(Icons.Filled.Add, "إضافة") }
+            if (classes.isNotEmpty()) Box {
+                IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "المزيد") }
+                DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text("ابدأ سنة دراسية جديدة", color = Red) }, { menu = false; confirmYear = true }) }
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (classes.isEmpty()) item { EmptyPage(Icons.Filled.Groups, "لا فصول بعد", "اضغط + لتستورد قائمة نور أو تلصق الأسماء.") }
+            if (first.isNotEmpty()) item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CardTitle("الأولى بالمتابعة")
+                    Card { first.forEachIndexed { i, (s, id) ->
+                        if (i > 0) CardLine()
+                        CardRow(s.name, s.reasons.firstOrNull() ?: "", onClick = { app.open("priority/$id") }) { Pill(listOf("أولًا", "ثانيًا", "ثالثًا")[i], if (i == 0) Tone.BAD else Tone.WAIT) }
+                    } }
+                }
+            }
+            if (classes.isNotEmpty()) item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CardTitle("الفصول")
+                    Card { classes.forEachIndexed { i, c -> if (i > 0) CardLine(); CardRow(c.name, studentsWord(store.studentsInClass(c.id).size), onClick = { app.open("class/${c.id}") }) { Forward() } } }
+                }
+            }
+        }
+    }
+    if (confirmYear) AlertDialog(onDismissRequest = { confirmYear = false }, title = { Text("تُنقل كل الفصول الحالية إلى الأرشيف لتبدأ سنة جديدة؟") }, text = { Text("تبقى الأسماء في نتائج الاختبارات القديمة.") },
+        confirmButton = { TextButton({ store.startNewYear(); confirmYear = false }) { Text("ابدأ سنة جديدة", color = Red) } },
+        dismissButton = { TextButton({ confirmYear = false }) { Text("إلغاء") } })
+}
+
+/** One class: its students and their numbers. */
+@Composable
+fun ClassScreen(app: AppState, classId: String) {
+    val store = app.store
+    store.version
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val list = store.studentsInClass(classId)
+    Column(Modifier.fillMaxSize()) {
+        Bar(store.className(classId), app::back) {
+            Box {
+                IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "المزيد") }
+                DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text("انقل الفصل إلى الأرشيف", color = Red) }, { menu = false; confirm = true }) }
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+            item {
+                Card { CardRow("أولوية المتابعة", "من يحتاج إليك أولًا، ولماذا", onClick = { app.open("priority/$classId") }) { Forward() } }
+                CardTitle(studentsWord(list.size)); Spacer(Modifier.height(10.dp))
+            }
+            cardRows(list, { it.id }) { CardRow(it.name, lead = it.gradalId) }
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("يُنقل الفصل وطلابه إلى الأرشيف، وتبقى نتائجه القديمة؟") },
+        confirmButton = { TextButton({ store.archiveClass(classId); confirm = false; app.back() }) { Text("انقل إلى الأرشيف", color = Red) } },
+        dismissButton = { TextButton({ confirm = false }) { Text("إلغاء") } })
+}
+
+/** A class from Noor's Excel or PDF export or pasted names, or one student; each gets a 3-digit number printed on his sheet. */
+@Composable
+private fun AddStudentsScreen(app: AppState, close: () -> Unit) {
     val store = app.store
     store.version
     val context = LocalContext.current
@@ -31,9 +103,6 @@ fun StudentsScreen(app: AppState) {
     var reading by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf(false) }
-    var confirmYear by remember { mutableStateOf(false) }
-    var archiveId by remember { mutableStateOf<String?>(null) }
-    val open = remember { mutableStateMapOf<String, Boolean>() }
 
     fun run(action: () -> List<RosterSummary>) {
         try {
@@ -56,40 +125,17 @@ fun StudentsScreen(app: AppState) {
         } else run { store.importStudents(data, displayName(context, uri, "list"), className) }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Title("الطلاب") }
-        item {
-            Panel {
-                Text("إضافة فصل", fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(className, { className = it }, label = { Text("اسم الفصل (إن لم يكن في الملف)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                TextButton({ pick.launch(arrayOf("*/*")) }, enabled = !reading) { Icon(Icons.Filled.Download, null); Spacer(Modifier.width(6.dp)); Text("استورد ملف Excel أو PDF من نور") }
-                TextButton({ pasting = true }) { Icon(Icons.Filled.ContentPaste, null); Spacer(Modifier.width(6.dp)); Text("الصق الأسماء") }
-                TextButton({ adding = true }) { Icon(Icons.Filled.PersonAdd, null); Spacer(Modifier.width(6.dp)); Text("أضف طالبًا") }
-                if (reading) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("أقرأ الملف…") }
-                message?.let { Text(it, color = if (failed) Red else Green) }
-                Footer("صدّر قائمة الطلاب من نور ملف Excel أو PDF، ثم اختره هنا: يعرف Gradal الفصول ويعطي كل طالب رقمه وحده. وملف PDF يقرؤه الذكاء الاصطناعي إن رُبط. ولكل طالب رقم من ثلاث خانات يُطبع مظللًا في ورقته: الأولى رقم الفصل، والباقيتان ترتيبه. والفصول تسعة على الأكثر في السنة.")
-            }
-        }
-        items(store.activeClasses, key = { it.id }) { cls ->
-            val list = store.studentsInClass(cls.id)
-            Panel {
-                Row(Modifier.fillMaxWidth().clickable { open[cls.id] = !(open[cls.id] ?: false) }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(cls.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(studentsWord(list.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Icon(if (open[cls.id] == true) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
-                }
-                TextButton({ app.open("priority/${cls.id}") }) { Icon(Icons.Filled.FormatListNumbered, null); Spacer(Modifier.width(6.dp)); Text("أولوية المتابعة") }
-                if (open[cls.id] == true) {
-                    list.forEach { s -> Row { Text(s.gradalId, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(10.dp)); Text(s.name) } }
-                    TextButton({ archiveId = cls.id }) { Text("انقل الفصل إلى الأرشيف", color = Red) }
-                }
-            }
-        }
-        if (store.activeClasses.isNotEmpty()) item {
-            Panel {
-                TextButton({ confirmYear = true }) { Text("ابدأ سنة دراسية جديدة", color = Red) }
-                Footer("تُنقل الفصول الحالية وطلابها إلى الأرشيف، وتبقى أسماؤهم في نتائج الاختبارات القديمة. ثم تستورد قوائم السنة الجديدة.")
-            }
+    BackHandler { if (!reading) close() }
+    Column(Modifier.fillMaxSize()) {
+        Bar("إضافة طلاب", { if (!reading) close() })
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { WayRow(Icons.Filled.Download, "ملف نور", "قائمة الطلاب ملف Excel أو PDF، ويعرف Gradal الفصول وحده") { if (!reading) pick.launch(arrayOf("*/*")) } }
+            item { WayRow(Icons.Filled.ContentPaste, "الصق الأسماء", "اسم في كل سطر") { pasting = true } }
+            item { WayRow(Icons.Filled.PersonAdd, "طالب واحد", "إلى فصل موجود أو جديد") { adding = true } }
+            item { Field(className, "اسم الفصل، إن لم يكن في الملف") { className = it } }
+            if (reading) item { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("أقرأ الملف…") } }
+            message?.let { item { Text(it, color = if (failed) Red else Green) } }
+            item { Footer("لكل طالب رقم من ثلاث خانات يُطبع في ورقته: الأولى رقم الفصل، والباقيتان ترتيبه. والفصول تسعة على الأكثر في السنة. وملف PDF يقرؤه الذكاء الاصطناعي إن رُبط.") }
         }
     }
 
@@ -124,15 +170,5 @@ fun StudentsScreen(app: AppState) {
             }
         }, confirmButton = { TextButton({ run { store.pasteStudents(text, cname) }; pasting = false }, enabled = text.isNotBlank()) { Text("أضف") } },
             dismissButton = { TextButton({ pasting = false }) { Text("إلغاء") } })
-    }
-
-    if (confirmYear) AlertDialog(onDismissRequest = { confirmYear = false }, title = { Text("تُنقل كل الفصول الحالية إلى الأرشيف لتبدأ سنة جديدة؟") },
-        confirmButton = { TextButton({ store.startNewYear(); confirmYear = false }) { Text("ابدأ سنة جديدة", color = Red) } },
-        dismissButton = { TextButton({ confirmYear = false }) { Text("إلغاء") } })
-
-    archiveId?.let { id ->
-        AlertDialog(onDismissRequest = { archiveId = null }, title = { Text("يُنقل الفصل وطلابه إلى الأرشيف، وتبقى نتائجه القديمة؟") },
-            confirmButton = { TextButton({ run { store.archiveClass(id); emptyList() }; archiveId = null }) { Text("انقل إلى الأرشيف", color = Red) } },
-            dismissButton = { TextButton({ archiveId = null }) { Text("إلغاء") } })
     }
 }

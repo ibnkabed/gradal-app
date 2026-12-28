@@ -470,11 +470,18 @@ enum AnswerSheetPDF {
         case .end: x -= width
         }
         let baseline = p.y * k + (vCenter ? (CTFontGetAscent(font) - CTFontGetDescent(font)) / 2 : 0)
+        draw(line, in: ctx, at: CGPoint(x: x, y: baseline))
+    }
+
+    /// A line at its baseline, in points. The page context is flipped (y down), so it is turned back as a whole: with only
+    /// the text matrix flipped, Arabic words ending in a yaa climb off the baseline.
+    static func draw(_ line: CTLine, in ctx: CGContext, at p: CGPoint) {
         ctx.saveGState()
         ctx.scaleBy(x: 1 / k, y: 1 / k)
-        ctx.setFillColor(color)
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)   // the page context is flipped (y down)
-        ctx.textPosition = CGPoint(x: x, y: baseline)
+        ctx.translateBy(x: p.x, y: p.y)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textMatrix = .identity
+        ctx.textPosition = .zero
         CTLineDraw(line, ctx)
         ctx.restoreGState()
     }

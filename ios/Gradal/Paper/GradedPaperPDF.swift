@@ -14,7 +14,7 @@ enum GradedPaperPDF {
     /// The text column, clear of the markers and the barcode, in page millimetres.
     static let left = 22.0, right = 188.0
     static let firstTop = 35.0, nextTop = 16.0, bottom = 283.0
-    static let sizes: [CGFloat] = [11.5, 10.5, 9.5]
+    static let sizes: [CGFloat] = [11.5, 10.5, 9.5, 8.5]
     static let numberWidth = 8.5, bubbleGap = 1.6, columnGap = 3.0
 
     private static let k = AnswerSheetPDF.k
@@ -62,7 +62,10 @@ enum GradedPaperPDF {
         var start = 0
         while start < string.length {
             let n = max(1, CTTypesetterSuggestLineBreak(setter, start, width * Double(k)))
-            out.lines.append(CTTypesetterCreateLine(setter, CFRange(location: start, length: n)))
+            // without the space the line breaks at, so the words start exactly at the edge
+            var shown = n
+            while shown > 1, let c = Unicode.Scalar((text as NSString).character(at: start + shown - 1)), CharacterSet.whitespacesAndNewlines.contains(c) { shown -= 1 }
+            out.lines.append(CTTypesetterCreateLine(setter, CFRange(location: start, length: shown)))
             start += n
         }
         return out
@@ -71,16 +74,10 @@ enum GradedPaperPDF {
     /// The block with its leading edge at x (its right edge on a right-to-left paper) and its top at y.
     private static func draw(_ ctx: CGContext, _ b: Block, x: Double, y: Double, rtl: Bool) {
         for (i, line) in b.lines.enumerated() {
-            // a line's trailing space hangs past its end, so on the left of a right-to-left line
             let width = Double(CTLineGetTypographicBounds(line, nil, nil, nil))
             let at = rtl ? x * Double(k) - width : x * Double(k)
             let baseline = y + Double(i) * b.pitch + b.pitch / 2 + (b.ascent - b.descent) / 2
-            ctx.saveGState()
-            ctx.scaleBy(x: 1 / k, y: 1 / k)
-            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            ctx.textPosition = CGPoint(x: at, y: baseline * Double(k))
-            CTLineDraw(line, ctx)
-            ctx.restoreGState()
+            AnswerSheetPDF.draw(line, in: ctx, at: CGPoint(x: at, y: baseline * Double(k)))
         }
     }
 
@@ -206,7 +203,7 @@ enum GradedPaperPDF {
                 AnswerSheetPDF.drawText(ctx, T.note, at: CGPoint(x: edge, y: nameY + 7.6), sizeMm: 3.1,
                                         anchor: rtl ? .end : .start, color: grey, vCenter: true)
             }
-            nameLine(ctx, T.name, from: edge, to: rtl ? left + 58 : right - 58, label: 26, y: nameY, rtl: rtl)
+            nameLine(ctx, T.name, from: edge, to: rtl ? left + 58 : right - 58, label: rtl ? 26 : 32, y: nameY, rtl: rtl)
             nameLine(ctx, T.cls, from: rtl ? left + 53 : right - 53, to: rtl ? left : right, label: 13, y: nameY, rtl: rtl)
 
             for placed in page {

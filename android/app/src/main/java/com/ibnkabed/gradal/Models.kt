@@ -84,21 +84,52 @@ fun points3(a: JSONArray): List<List<List<Double>>> = (0 until a.length()).map {
     val q = a.getJSONArray(i); (0 until q.length()).map { j -> val p = q.getJSONArray(j); (0 until p.length()).map { p.getDouble(it) } }
 }
 
+/**
+ * One printed layout of the self-grading question paper (GradedPaper.kt): its own barcode code, and where each question's
+ * bubbles sit on which page. A change that moves the bubbles gets a new code, so copies printed before it are still read
+ * at their own places.
+ */
+data class PaperSheet(val code: Int, val version: Int, val pages: Int, val questions: List<Place>) {
+    data class Place(val page: Int, val bubbles: List<List<Double>>)      // page from 1; A–D, or true / false -> [x, y] in mm
+
+    /** The questions (from 0) of page n (from 0, as the barcode says it). */
+    fun indices(n: Int) = questions.indices.filter { questions[it].page == n + 1 }
+
+    /** Whether a copy printed with the other layout is read right with this one. */
+    fun matches(o: PaperSheet) = version == o.version && pages == o.pages && questions.size == o.questions.size && questions.zip(o.questions).all { (a, b) ->
+        a.page == b.page && a.bubbles.size == b.bubbles.size && a.bubbles.zip(b.bubbles).all { (p, q) -> Math.abs(p[0] - q[0]) < 0.2 && Math.abs(p[1] - q[1]) < 0.2 }
+    }
+
+    fun json() = JSONObject().put("code", code).put("version", version).put("pages", pages).put("questions", JSONArray(questions.map { q ->
+        JSONObject().put("page", q.page).put("bubbles", JSONArray(q.bubbles.map { JSONArray(it) })) }))
+    companion object {
+        fun from(o: JSONObject) = PaperSheet(o.getInt("code"), o.optInt("version"), o.optInt("pages", 1), o.getJSONArray("questions").objects().map { q ->
+            val b = q.getJSONArray("bubbles")
+            Place(q.optInt("page", 1), (0 until b.length()).map { i -> b.getJSONArray(i).let { p -> (0 until p.length()).map { p.getDouble(it) } } })
+        })
+    }
+}
+
 data class Quiz(
     val id: String = newId(), val code: Int, val name: String, val date: String, val classIds: List<String>, val language: String,
     val questionCount: Int, val sheet: QuizSheet? = null, val key: List<String>, val points: List<Double>, val sections: List<QuizSection>,
     val header: QuizHeader, val paperId: String? = null, val deleted: Boolean = false,
     /** A ready-key quiz: the skill of each range of questions (never printed). */
     val skills: List<QuizSection> = emptyList(),
+    /** The self-grading question paper, the current one last; empty = none. */
+    val paperSheets: List<PaperSheet> = emptyList(),
 ) {
     val isArabic get() = language == "ar"
+    val paperSheet get() = paperSheets.lastOrNull()
+    /** True when the question paper can be printed with its bubbles and graded by the camera. */
+    val paperReady get() = questionCount > 0 && paperSheet?.questions?.size == questionCount
     val sheetReady get() = sheet != null && sheet.questionBubbles.size >= questionCount && questionCount > 0
     fun point(i: Int) = if (i < points.size) points[i] else 1.0
 
     fun json() = JSONObject().put("id", id).put("code", code).put("name", name).put("date", date).put("classIds", JSONArray(classIds))
         .put("language", language).put("questionCount", questionCount).put("key", JSONArray(key)).put("points", JSONArray(points))
         .put("sections", JSONArray(sections.map { it.json() })).put("header", header.json()).put("deleted", deleted)
-        .put("skills", JSONArray(skills.map { it.json() })).apply {
+        .put("skills", JSONArray(skills.map { it.json() })).put("paperSheets", JSONArray(paperSheets.map { it.json() })).apply {
             sheet?.let { put("sheet", it.json()) }; paperId?.let { put("paperId", it) }
         }
 
@@ -113,7 +144,8 @@ data class Quiz(
             return Quiz(o.getString("id"), o.optInt("code"), o.optString("name"), o.optString("date"), o.strings("classIds"), o.optString("language", "ar"),
                 o.optInt("questionCount", key.size), o.optJSONObject("sheet")?.let { runCatching { QuizSheet.from(it) }.getOrNull() }, key, o.doubles("points"),
                 o.optJSONArray("sections")?.objects()?.map { QuizSection.from(it) } ?: emptyList(), QuizHeader.from(o.optJSONObject("header")),
-                o.str("paperId"), o.optBoolean("deleted"), o.optJSONArray("skills")?.objects()?.map { QuizSection.from(it) } ?: emptyList())
+                o.str("paperId"), o.optBoolean("deleted"), o.optJSONArray("skills")?.objects()?.map { QuizSection.from(it) } ?: emptyList(),
+                runCatching { o.optJSONArray("paperSheets")?.objects()?.map { PaperSheet.from(it) } }.getOrNull() ?: emptyList())
         }
     }
 }
@@ -121,13 +153,16 @@ data class Quiz(
 data class Scan(
     val id: String = newId(), val quizId: String, val studentId: String?, val gradalId: String, val answers: List<String>,
     val earned: Double, val possible: Double, val scannedAt: String, val edited: Boolean = false, val hasImage: Boolean, val deleted: Boolean = false,
+    /** Graded on the question paper with this code; null = an answer sheet. */
+    val paperCode: Int? = null,
 ) {
     fun json() = JSONObject().put("id", id).put("quizId", quizId).put("gradalId", gradalId).put("answers", JSONArray(answers)).put("earned", earned)
         .put("possible", possible).put("scannedAt", scannedAt).put("edited", edited).put("hasImage", hasImage).put("deleted", deleted)
-        .apply { studentId?.let { put("studentId", it) } }
+        .apply { studentId?.let { put("studentId", it) }; paperCode?.let { put("paperCode", it) } }
     companion object {
         fun from(o: JSONObject) = Scan(o.getString("id"), o.optString("quizId"), o.str("studentId"), o.optString("gradalId"), o.strings("answers"),
-            o.optDouble("earned", 0.0), o.optDouble("possible", 0.0), o.optString("scannedAt"), o.optBoolean("edited"), o.optBoolean("hasImage"), o.optBoolean("deleted"))
+            o.optDouble("earned", 0.0), o.optDouble("possible", 0.0), o.optString("scannedAt"), o.optBoolean("edited"), o.optBoolean("hasImage"), o.optBoolean("deleted"),
+            if (o.has("paperCode") && !o.isNull("paperCode")) o.optInt("paperCode") else null)
     }
 }
 
@@ -163,9 +198,13 @@ data class PaperSection(val id: String = newId(), val name: String, val kind: Ki
     }
 }
 
+/** Where the students answer: it only decides which papers come first. Both ways can always be printed and graded. */
+enum class AnswerWay(val id: String) { QUESTIONS("questions"), SHEET("sheet"), BOTH("both") }
+
 data class PaperRequest(
     val name: String, val subject: String, val grade: String, val language: String, val classIds: List<String>, val bookId: String,
     val pageFrom: Int, val pageTo: Int, val mcq: Int, val tf: Int, val notes: String, val sections: List<PaperSection>? = null,
+    val answerWay: AnswerWay? = null,       // null (older tests) = both
 ) {
     val parts: List<PaperSection> get() {
         if (!sections.isNullOrEmpty()) return sections
@@ -174,11 +213,11 @@ data class PaperRequest(
     }
     fun json() = JSONObject().put("name", name).put("subject", subject).put("grade", grade).put("language", language).put("classIds", JSONArray(classIds))
         .put("bookId", bookId).put("pageFrom", pageFrom).put("pageTo", pageTo).put("mcq", mcq).put("tf", tf).put("notes", notes)
-        .apply { sections?.let { put("sections", JSONArray(it.map { s -> s.json() })) } }
+        .apply { sections?.let { put("sections", JSONArray(it.map { s -> s.json() })) }; answerWay?.let { put("answerWay", it.id) } }
     companion object {
         fun from(o: JSONObject) = PaperRequest(o.optString("name"), o.optString("subject"), o.optString("grade"), o.optString("language", "ar"),
             o.strings("classIds"), o.optString("bookId"), o.optInt("pageFrom", 1), o.optInt("pageTo", 1), o.optInt("mcq"), o.optInt("tf"),
-            o.optString("notes"), o.optJSONArray("sections")?.objects()?.map { PaperSection.from(it) })
+            o.optString("notes"), o.optJSONArray("sections")?.objects()?.map { PaperSection.from(it) }, AnswerWay.entries.firstOrNull { it.id == o.str("answerWay") })
     }
 }
 
@@ -272,3 +311,7 @@ fun questionsWord(n: Int) = countWord(n, "سؤال واحد", "سؤالان", "�
 fun pagesWord(n: Int) = countWord(n, "صفحة واحدة", "صفحتان", "صفحات", "صفحة")
 fun sheetsWord(n: Int) = countWord(n, "ورقة واحدة", "ورقتان", "أوراق", "ورقة")
 fun studentsWord(n: Int) = countWord(n, "طالب واحد", "طالبان", "طلاب", "طالبًا")
+fun classesWord(n: Int) = countWord(n, "فصل واحد", "فصلان", "فصول", "فصلًا")
+
+/** A mark read left to right inside Arabic text: 18 / 20. */
+fun markText(earned: Double, possible: Double) = "\u2066${fmt(earned)} / ${fmt(possible)}\u2069"

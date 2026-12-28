@@ -9,7 +9,15 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -41,7 +49,7 @@ import java.io.File
  * Gradal in the emulator. First the camera's reader is checked on real answer sheets: drawn by the app, rendered to a
  * picture, shaded like a student would (some blanks, one double mark), tilted, then read back. Then the screens: class
  * lists, a test with a ready key, its papers, scanned papers with their results, analysis and correction copy, the
- * record sheet, a test written from a book by a stand-in for the teacher's AI provider, and the settings. Each step
+ * record sheet and the grade reports, the question paper graded page by page, a test written from a book by a stand-in for the teacher's AI provider, and the settings. Each step
  * keeps a screenshot (`.github/workflows/android.yml` pulls them).
  */
 @RunWith(AndroidJUnit4::class)
@@ -112,7 +120,19 @@ class AppUiTest {
         rule.waitForIdle()
     }
 
-    private fun field(label: String, value: String) = rule.onAllNodes(hasSetTextAction() and hasText(label, substring = true)).onFirst().performTextInput(value)
+    private fun tapIcon(description: String) {
+        val m = hasContentDescription(description) and hasClickAction()
+        rule.waitUntil(15_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodes(m).onFirst().performClick()
+        rule.waitForIdle()
+    }
+
+    private fun field(label: String, value: String) {
+        val m = hasSetTextAction() and hasText(label, substring = true)
+        if (rule.onAllNodes(m).fetchSemanticsNodes().isEmpty()) rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m)
+        rule.onAllNodes(m).onFirst().performTextInput(value)
+        rule.waitForIdle()
+    }
     private fun main(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
 
     /** A PDF page as a picture at 8 px/mm. */
@@ -130,9 +150,13 @@ class AppUiTest {
 
     /** Shades bubbles like a pencil would, then tilts and shrinks the page onto a grey desk, like a phone photo. */
     private fun shade(sheet: Bitmap, quiz: Quiz, answers: List<String>): Bitmap {
+        return shade(sheet, quiz.sheet!!.questionBubbles, answers)
+    }
+
+    private fun shade(sheet: Bitmap, rows: List<List<List<Double>>>, answers: List<String>): Bitmap {
         val c = Canvas(sheet); val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(40, 40, 40) }
         val k = 8f
-        quiz.sheet!!.questionBubbles.forEachIndexed { i, row ->
+        rows.forEachIndexed { i, row ->
             answers.getOrElse(i) { "" }.forEach { l -> val j = Grading.letters.indexOf(l.toString()); if (j >= 0) c.drawCircle(row[j][0].toFloat() * k, row[j][1].toFloat() * k, 1.6f * k, ink) }
         }
         val photo = Bitmap.createBitmap(1500, 2000, Bitmap.Config.ARGB_8888)
@@ -172,17 +196,70 @@ class AppUiTest {
         assertEquals(quiz.key, SheetReader.read(GrayJpeg.gray(key), store.layout!!, quiz.questionCount, quiz.sheet!!.questionBubbles)!!.answers)
     }
 
+    /** A test with its questions, long and short ones mixed. */
+    private fun written(language: String, mcq: Int, tf: Int): Pair<Quiz, Paper> {
+        val bank = if (language == "ar") listOf(
+            "ما وحدة بناء جسم الكائن الحي؟" to listOf("الخلية", "النسيج", "العضو", "الجهاز"),
+            "أي مما يلي يصف عملية البناء الضوئي في النبات وصفًا صحيحًا كما وردت في الدرس الثاني من هذه الوحدة، مع ذكر المواد الداخلة والناتجة؟" to
+                listOf("تصنع النبتة غذاءها من الماء وثاني أكسيد الكربون", "تتنفس النبتة ليلًا فقط", "تمتص الجذور الضوء من التربة", "تتحول البذرة إلى زهرة مباشرة"),
+            "ما ناتج ١/٢ + ١/٣؟" to listOf("٥/٦", "٢/٥", "١/٦", "٢/٦"),
+            "ما الغاز الناتج عن البناء الضوئي (O2 أم CO2)؟" to listOf("الأكسجين", "ثاني أكسيد الكربون", "النيتروجين", "الهيدروجين"))
+        else listOf("What is the basic unit of life?" to listOf("The cell", "The tissue", "The organ", "The system"),
+            "Which of the following sentences best describes photosynthesis as it was explained in the second lesson of this unit?" to
+                listOf("Plants make food from water, carbon dioxide and light", "Plants breathe only at night", "Roots take light from the soil", "A seed turns into a flower at once"),
+            "She ____ to school every day." to listOf("goes", "go", "going", "gone"))
+        val questions = (0 until mcq).map { i -> bank[i % bank.size].let { Question(kind = Kind.MCQ, text = it.first, options = it.second, answer = (i * 7 + 3) % 4) } } +
+            (0 until tf).map { i -> Question(kind = Kind.TF, text = if (language == "ar") "النواة تتحكم في أنشطة الخلية." else "The nucleus controls the cell.", options = emptyList(), answer = i % 2) }
+        val name = if (language == "ar") "اختبار الوحدة الثالثة" else "Unit 3 test"
+        val names = if (language == "ar") listOf("السؤال الأول: ظلّل دائرة الإجابة الصحيحة", "السؤال الثاني: صح أو خطأ") else listOf("Choose the correct answer", "True or false")
+        val paper = Paper(createdAt = stamp(), request = PaperRequest(name, "العلوم", "الأول المتوسط", language, emptyList(), "", 1, 1, mcq, tf, ""), questions = questions, providers = emptyList())
+        return Quiz(code = 0, name = name, date = "2026-12-28", classIds = emptyList(), language = language, questionCount = mcq + tf, key = questions.map { it.letter }, points = List(mcq + tf) { 1.0 },
+            sections = listOf(QuizSection(names[0], 1, mcq), QuizSection(names[1], mcq + 1, mcq + tf)), header = QuizHeader("العلوم", name, "الأول المتوسط")) to paper
+    }
+
+    /** The self-grading question paper: every page, blank and answered, photographed and read back at its own places. */
+    @Test fun test1b_ReaderReadsTheQuestionPaper() {
+        val layout = store.paperLayout!!
+        for (lang in listOf("ar", "en")) for ((mcq, tf) in listOf(4 to 1, 14 to 6, 30 to 10, 45 to 15)) {
+            val label = "$lang $mcq+$tf"
+            val (quiz, paper) = written(lang, mcq, tf)
+            val code = 1000 + mcq * 97 + lang.length
+            val made = GradedPaperPDF.make(quiz, paper, store.settings, layout, code, null)
+            assertNotNull("$label is laid out", made)
+            assertEquals("$label: a second drawing is the same", made!!.sheet, GradedPaperPDF.make(quiz, paper, store.settings, layout, code, null)!!.sheet)
+            assertEquals(label, PaperSheet.from(made.sheet.json()), made.sheet)
+            if (mcq == 14) assertTrue("$label: twenty questions on two pages", made.sheet.pages <= 2)
+            for (n in 0 until made.sheet.pages) {
+                val rows = made.sheet.indices(n).map { made.sheet.questions[it].bubbles }
+                made.sheet.indices(n).forEachIndexed { i, q -> assertEquals("$label question ${q + 1}", if (paper.questions[q].kind == Kind.MCQ) 4 else 2, rows[i].size) }
+                val answers = rows.mapIndexed { i, row -> when { i % 7 == 3 -> ""; i % 11 == 5 -> "AB"; else -> Grading.letters[(i * 5 + n) % row.size] } }
+                for (marks in listOf(rows.map { "" }, answers)) {
+                    val page = render(made.pdf, n)
+                    val photo = shade(page, rows, marks)
+                    if (marks === answers && (mcq == 14 || n == 0)) { save("paper-$lang-${mcq + tf}-${n + 1}", page); if (mcq == 14 && n == 0) save("paper-$lang-photo", photo) }
+                    val gray = GrayJpeg.gray(photo)
+                    val at = SheetReader.locate(gray, layout)
+                    assertNotNull("$label page ${n + 1} is found", at)
+                    assertEquals("$label page ${n + 1}", code to n, at!!.code to at.version)
+                    assertEquals("$label page ${n + 1}", marks, SheetReader.readBubbles(gray, layout, at, rows.size, rows).answers)
+                }
+            }
+        }
+    }
+
     @Test fun test2_Screens() {
         waitFor("الاختبارات"); shot("01-quizzes-empty")
         tap("الطلاب"); shot("02-students-empty")
-        field("اسم الفصل (إن لم يكن في الملف)", "أول متوسط 2")
+        tapIcon("إضافة")
+        field("اسم الفصل، إن لم يكن في الملف", "أول متوسط 2")
         tap("الصق الأسماء")
         field("الأسماء", "سلمان سعد الشمري\nمحمد فهد العنزي\nيوسف خالد الحربي\nعمر سلطان المطيري")
         shot("03-paste-names")
         tap("أضف")
-        waitFor("أول متوسط 2"); tap("أول متوسط 2", substring = true); shot("04-students-class")
+        waitFor("4 طلاب"); tapIcon("رجوع")
+        tap("أول متوسط 2"); waitFor("سلمان سعد الشمري"); shot("04-students-class"); main { app.back() }
 
-        tap("الاختبارات"); tap("اختبار بمفتاح جاهز")
+        tap("الاختبارات"); tapIcon("اختبار جديد"); waitFor("من كتاب"); shot("04b-new-ways"); tap("بمفتاح جاهز")
         field("اسم الاختبار", "اختبار الرياضيات")
         tap("أول متوسط 2")
         for (i in 0 until 5) {
@@ -193,7 +270,7 @@ class AppUiTest {
         }
         shot("05-manual-key")
         tap("احفظ")
-        waitFor("امسح الأوراق"); shot("06-quiz-detail")
+        waitFor("صحّح الأوراق"); shot("06-quiz-detail")
 
         // three papers scanned (through the reader, as the camera would)
         val quiz = store.activeQuizzes.first { it.name == "اختبار الرياضيات" }
@@ -209,8 +286,18 @@ class AppUiTest {
             val review = ReviewImage.warp(GrayJpeg.gray(photo), read.homography, 210.0, 297.0)
             main { assertNotNull(store.addScan(read, GrayJpeg.encode(review))) }
         }
-        rule.waitForIdle(); rule.onNode(hasScrollAction()).performScrollToNode(hasText("سلمان", substring = true)); shot("07-results")
-        tap("تحليل الأسئلة"); shot("08-analysis"); main { app.back() }
+        rule.waitForIdle(); rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("سلمان", substring = true)); shot("07-results")
+        tap("المهارات"); tap("تحليل الأسئلة"); shot("08-analysis"); main { app.back() }
+        tap("التقارير"); waitFor("السجل الكامل"); shot("08b-reports"); tap("الأسئلة"); shot("08c-reports-questions")
+        for (kind in ReportKind.entries) {
+            save("report-${kind.name.lowercase()}", render(store.reportFile(q, kind, true).readBytes()))
+            assertTrue(store.reportFile(q, kind, false).length() > 1000)
+        }
+        val report = store.gradeReport(q); val first = report.classes.first().students.first { it.points != null }
+        val mark = store.scansByStudent(q).getValue(people.first { it.gradalId == first.gradalId }.id).let { store.grade(it, q).first }
+        assertEquals("the total is the paper's mark", mark, report.values(ReportKind.TOTAL, first)!!.last(), 0.001)
+        assertEquals("the questions add up", mark, report.values(ReportKind.QUESTIONS, first)!!.dropLast(1).sum(), 0.001)
+        tap("الطلاب")
         tap("سلمان", substring = true); waitFor("الإجابات"); shot("09-graded-paper"); main { app.back() }
 
         assertTrue(store.recordFile(q).length() > 1000)
@@ -231,16 +318,22 @@ class AppUiTest {
             pdf.outputStream().use { writeTo(it) }; close()
         }
         main { store.addBook(Uri.fromFile(pdf), "Science.pdf") }
-        tap("اختبار جديد من كتاب")
+        tapIcon("اختبار جديد"); tap("من كتاب")
+        tap("Science"); shot("10-new-from-book")
         field("اسم الاختبار", "اختبار الفصل الأول"); field("المادة", "العلوم")
-        tap("الكتاب: اختر"); tap("Science")
-        shot("10-new-from-book")
+        tap("التالي"); waitFor("أقسام الورقة"); shot("10b-new-parts")
+        tap("التالي"); waitFor("كيف يجيب الطلاب؟"); tap("الطريقتان"); shot("10c-new-way")
         tap("اكتب الأسئلة")
         waitFor("راجع الأسئلة", 30_000); shot("11-review-draft")
         tap("اعتمد الاختبار")
-        waitFor("ورقة الأسئلة"); shot("12-quiz-with-paper")
+        waitFor("صحّح الأوراق"); tap("الأوراق"); waitFor("ورقة الأسئلة للتصحيح"); shot("12-quiz-with-paper")
         val quiz = store.activeQuizzes.first { it.name == "اختبار الفصل الأول" }
         assertEquals(20, quiz.questionCount)
+        assertEquals("both ways: the question paper first", listOf("graded", "paper"), store.printItems(quiz).take(2).map { it.kind })
+        assertTrue(quiz.paperReady && quiz.paperSheet!!.code != quiz.code)
+        tap("ورقة الأسئلة للتصحيح"); rule.waitUntil(30_000) { rule.onAllNodes(hasContentDescription("ورقة الأسئلة للتصحيح")).fetchSemanticsNodes().isNotEmpty() }
+        shot("12b-print-graded"); main { app.back() }
+        tap("ورقة الأسئلة"); Thread.sleep(2500); shot("12c-print-paper"); main { app.back() }
         assertEquals("twelve questions a call", 2, fake.calls)
         val paper = store.paper(quiz.paperId)!!
         assertTrue(paper.questions.all { it.skill.isNotEmpty() })
@@ -264,7 +357,8 @@ class AppUiTest {
             store.addScan(SheetRead(emptyList(), Homography(DoubleArray(9)), quiz.code, 0, p.gradalId, answers, emptyList()), null)
         } }
         rule.waitForIdle()
-        tap("المهارات التي تحتاج إلى تعزيز"); waitFor("سُلّم"); waitFor("3 من ${people.size}"); shot("16-skills")
+        tap("المهارات"); shot("15b-quiz-skills")
+        tap("صنع الغذاء"); waitFor("سُلّم"); waitFor("3 من ${people.size}"); shot("16-skills")
         tap("حسب الطالب"); shot("17-skills-by-student")
         main { app.back() }
         tap("الحصة القادمة"); waitFor("حسب المهارة"); shot("18-next-lesson")
@@ -303,8 +397,66 @@ class AppUiTest {
         main { app.stack.clear() }
     }
 
+    /** A student's question paper through the camera's own steps: his pages in any order, a stranger's page, then the mark. */
+    @Test fun test3b_GradingAQuestionPaper() {
+        main { store.pasteStudents("ماجد سالم الزهراني\nنواف عادل الغامدي", "أول متوسط 6") }
+        val group = store.activeClasses.first { it.name == "أول متوسط 6" }
+        val (base, paper) = written("ar", 14, 6)
+        var made: Quiz? = null
+        main { store.saveDraft(paper); made = store.saveQuiz(base.copy(code = 7001, classIds = listOf(group.id), paperId = paper.id)) }
+        val quiz = made!!
+        val sheet = quiz.paperSheet!!
+        assertTrue(quiz.paperReady)
+        val pdf = store.sheetFile(store.printItems(quiz).first { it.kind == "graded" }, quiz).readBytes()
+        val answers = quiz.key.mapIndexed { i, k -> when (i) { 2 -> ""; 5 -> "AB"; 8 -> Grading.letters[(Grading.letters.indexOf(k) + 1) % 4]; else -> k } }
+        val photos = (0 until sheet.pages).map { n -> shade(render(pdf, n), sheet.indices(n).map { sheet.questions[it].bubbles }, sheet.indices(n).map { answers[it] }) }
+
+        main { app.open("quiz/${quiz.id}") }
+        tap("صحّح الأوراق"); waitFor("أي ورقة تصحح؟"); shot("23-grade-ways")
+        tap("ورقة الأسئلة"); waitFor("من صاحب الورقة؟"); waitFor("ماجد سالم الزهراني"); shot("24-pick-student")
+
+        val students = store.paperStudents(quiz)
+        val scan = PaperScan(store, quiz, students[0])
+        val events = ArrayList<PageEvent>()
+        val analyzer = PaperAnalyzer(store.paperLayout!!, { it(null) }) { events += it }
+        main { scan.analyzer = analyzer }
+        fun frame(photo: Bitmap) { analyzer.frame(GrayJpeg.gray(photo)); val seen = events.toList(); events.clear(); main { seen.forEach { scan.handle(it) } } }
+        var shown = photos.last()
+        scenario.onActivity { a -> a.setContent { GradalTheme { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            PaperScannerContent(app, scan) { m, _ -> Image(shown.asImageBitmap(), null, m, contentScale = ContentScale.Fit) }
+        } } } }
+        val other = quizFor("ar", 20)
+        frame(render(AnswerSheetPDF.make(other, emptyList(), store.settings, store.layout!!, false, null)))
+        assertEquals("هذه ورقة اختبار آخر", scan.status)
+        // the last page first; two frames that agree take it, a third holds
+        frame(shown); assertTrue(scan.pages.isEmpty()); frame(shown); frame(shown)
+        if (sheet.pages > 1) { assertEquals(setOf(sheet.pages - 1), scan.pages.keys); assertEquals(null, scan.saved) }
+        shot("25-paper-page")
+        for (n in 0 until sheet.pages - 1) { shown = photos[n]; frame(shown); frame(shown) }
+        val saved = scan.saved
+        assertNotNull("every page read: saved by itself", saved)
+        assertEquals(answers, saved!!.answers)
+        assertEquals(sheet.code, saved.paperCode)
+        assertEquals(17.0, store.grade(saved, quiz).first, 0.001)
+        assertEquals(listOf(3 to PaperScan.Fault.BLANK, 6 to PaperScan.Fault.DOUBLE, 9 to PaperScan.Fault.WRONG), scan.wrongAll.map { it.number to it.kind })
+        waitFor("الطالب التالي"); shot("26-paper-mark")
+        assertEquals("a paper survives saving", saved, Store(ctx).scans.first { it.id == saved.id })
+        save("27-paper-correction", store.gradedImage(saved, quiz))
+        assertTrue(store.gradedPapersFile(quiz).length() > 10_000)
+
+        // the same paper still in view is not the next student's; once it is taken away, the next one is read
+        main { scan.begin(students[1]) }
+        frame(shown); frame(shown); assertTrue("the last paper is not read again", scan.pages.isEmpty())
+        Thread.sleep(800); frame(Bitmap.createBitmap(1500, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) })
+        frame(shown); frame(shown); assertEquals(1, scan.pages.size)
+        main { app.stack.clear() }
+    }
+
     @Test fun test4_Settings() {
-        tap("الإعدادات"); waitFor("Google Gemini"); shot("14-settings")
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText("Gradal على GitHub")); shot("15-settings-about")
+        tap("الإعدادات"); waitFor("عن التطبيق"); shot("14-settings")
+        tap("الذكاء الاصطناعي"); waitFor("Google Gemini"); shot("14b-settings-ai"); main { app.back() }
+        tap("رأس الورقة"); shot("14c-settings-header"); main { app.back() }
+        tap("النسخ الاحتياطي"); shot("14d-settings-backup"); main { app.back() }
+        tap("عن التطبيق"); waitFor("Gradal على GitHub"); shot("15-settings-about"); main { app.back() }
     }
 }

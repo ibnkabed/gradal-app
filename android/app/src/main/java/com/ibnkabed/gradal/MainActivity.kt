@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,6 +50,8 @@ class AppState(val store: Store, val ai: Ai) {
     /** Outlives the screens: a lesson being written is kept when the teacher leaves its screen. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val writingLessons = mutableStateListOf<String>()
+    /** The part of each test's page last open. */
+    val quizPart = HashMap<String, String>()
     fun open(route: String) { stack += route }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.size - 1) }
     fun replaceTop(route: String) { back(); open(route) }
@@ -68,17 +71,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-val Teal = Color(0xFF0B7A75)
-val Red = Color(0xFFD32F2F)
-val Green = Color(0xFF2E7D32)
-val Orange = Color(0xFFEF6C00)
-
-@Composable
-fun GradalTheme(content: @Composable () -> Unit) {
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF5FD3CC)) else lightColorScheme(primary = Teal), content = content)
-}
-
 @Composable
 fun Root(app: AppState) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -95,13 +87,13 @@ fun Root(app: AppState) {
             }
         }
     }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Box(Modifier.padding(bottom = pad.calculateBottomPadding()).fillMaxSize()) {
             when (tab) { 0 -> QuizListScreen(app); 1 -> StudentsScreen(app); else -> SettingsScreen(app) }
         }
     }
 }
 
-/** Screens above the tabs, by route: "quiz/<id>", "draft/<id>", "new", "manual", "manual/<id>", "scan", "review/<scanId>/<quizId>", "analysis/<id>", "skills/<id>/<class>", "priority/<class>", "next/<id>/<class>", "lesson/<id>/<class>/<group>". */
+/** Screens above the tabs, by route: "quiz/<id>", "draft/<id>", "new", "manual", "manual/<id>", "scan", "pick/<quizId>", "paper/<quizId>/<studentId>", "print/<quizId>/<item>", "class/<id>", "settings/<page>", "review/<scanId>/<quizId>", "analysis/<id>", "skills/<id>/<class>", "priority/<class>", "next/<id>/<class>", "lesson/<id>/<class>/<group>". */
 @Composable
 fun Route(app: AppState, route: String) {
     val parts = route.split("/")
@@ -116,6 +108,11 @@ fun Route(app: AppState, route: String) {
         "new" -> NewFromBookScreen(app)
         "manual" -> ManualQuizScreen(app, parts.getOrNull(1))
         "scan" -> ScannerScreen(app) { app.back() }
+        "pick" -> PickStudentScreen(app, parts[1])
+        "paper" -> PaperScannerScreen(app, parts[1], parts[2])
+        "print" -> PrintPreviewScreen(app, parts[1], parts[2])
+        "class" -> ClassScreen(app, parts[1])
+        "settings" -> SettingsPage(app, parts[1])
         "review" -> ScanReviewScreen(app, parts[1], parts[2])
     }
 }
@@ -125,17 +122,20 @@ fun Route(app: AppState, route: String) {
 @Composable
 fun Bar(title: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(back) { Icon(Icons.Filled.ArrowForward, "رجوع") }
+        IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") }
         Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
         actions()
     }
 }
 
 @Composable
-fun Title(text: String) = Text(text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
+fun Title(text: String, end: @Composable RowScope.() -> Unit = {}) = Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 18.dp, end = 8.dp).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(text, Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    end()
+}
 
 @Composable
-fun Panel(content: @Composable ColumnScope.() -> Unit) = ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+fun Panel(content: @Composable ColumnScope.() -> Unit) = Card {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }
 
@@ -164,19 +164,6 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (
     }
 }
 
-/** Ticks for the classes a quiz is for. */
-@Composable
-fun ClassPicker(app: AppState, selected: List<String>, onChange: (List<String>) -> Unit) {
-    val classes = app.store.activeClasses
-    if (classes.isEmpty()) { Footer("لا فصول بعد: أضفها من تبويب «الطلاب»."); return }
-    classes.forEach { c ->
-        Row(Modifier.fillMaxWidth().clickable { onChange(if (c.id in selected) selected - c.id else selected + c.id) }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(c.id in selected, { onChange(if (it) selected + c.id else selected - c.id) })
-            Text(c.name)
-        }
-    }
-}
-
 fun share(context: Context, file: File, mime: String, title: String) {
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), title))
@@ -191,8 +178,30 @@ fun displayName(context: Context, uri: Uri, fallback: String): String {
 
 // settings: AI providers, the school header, backup, about
 
+private val settingsPages = mapOf("ai" to "الذكاء الاصطناعي", "header" to "رأس الورقة", "backup" to "النسخ الاحتياطي", "about" to "عن التطبيق")
+
+/** A short list; each part opens on its own page. */
 @Composable
 fun SettingsScreen(app: AppState) {
+    val linked = AIProviders.all.filter { p -> app.ai.linked.any { it.id == p.id } }
+    Column(Modifier.fillMaxSize()) {
+        Title("الإعدادات")
+        Card(Modifier.padding(horizontal = 16.dp)) {
+            CardRow("الذكاء الاصطناعي", if (linked.isEmpty()) "يكتب الأسئلة من كتابك، بمفتاح مجاني" else linked.joinToString("، ") { it.name }, onClick = { app.open("settings/ai") }) {
+                Pill(if (linked.isEmpty()) "لم يُربط" else "مربوط", if (linked.isEmpty()) Tone.WAIT else Tone.GOOD)
+            }
+            CardLine()
+            CardRow("رأس الورقة", "المدرسة والمعلم والشعار", onClick = { app.open("settings/header") }) { Forward() }
+            CardLine()
+            CardRow("النسخ الاحتياطي", "بياناتك في هذا الجوال وحده", onClick = { app.open("settings/backup") }) { Forward() }
+            CardLine()
+            CardRow("عن التطبيق", "الإصدار ${BuildConfig.VERSION_NAME}", onClick = { app.open("settings/about") }) { Forward() }
+        }
+    }
+}
+
+@Composable
+fun SettingsPage(app: AppState, page: String) {
     val store = app.store
     store.version
     val context = LocalContext.current
@@ -213,10 +222,10 @@ fun SettingsScreen(app: AppState) {
         s = s.copy(logoPNG = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
     }
 
+    Column(Modifier.fillMaxSize()) {
+    Bar(settingsPages[page] ?: "", app::back)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Title("الإعدادات") }
-        item { Text("الذكاء الاصطناعي", fontWeight = FontWeight.SemiBold) }
-        items(AIProviders.all, key = { it.id }) { p ->
+        if (page == "ai") items(AIProviders.all, key = { it.id }) { p ->
             val mine = app.ai.linked.firstOrNull { it.id == p.id }
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -249,10 +258,9 @@ fun SettingsScreen(app: AppState) {
                 messages[p.id]?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("رُبط")) Green else Red) }
             }
         }
-        item { Footer("يكتب الأسئلة من كتابك. افتح صفحة المفتاح، وأنشئ مفتاحًا مجانيًا، ثم الصقه هنا. يكفي واحد، وربط اثنين يجعل الثاني يراجع ما كتبه الأول. والمفاتيح تبقى في هذا الجوال.") }
-        item {
+        if (page == "ai") item { Footer("يكتب الأسئلة من كتابك. افتح صفحة المفتاح، وأنشئ مفتاحًا مجانيًا، ثم الصقه هنا. يكفي واحد، وربط اثنين يجعل الثاني يراجع ما كتبه الأول. والمفاتيح تبقى في هذا الجوال.") }
+        if (page == "header") item {
             Panel {
-                Text("رأس الورقة", fontWeight = FontWeight.SemiBold)
                 for (i in 0 until 4) OutlinedTextField(s.schoolLines.getOrElse(i) { "" }, { v ->
                     s = s.copy(schoolLines = (0 until 4).map { j -> if (j == i) v else s.schoolLines.getOrElse(j) { "" } })
                 }, label = { Text("سطر ${i + 1} من رأس الورقة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -267,9 +275,8 @@ fun SettingsScreen(app: AppState) {
                 Footer("يُطبع أعلى ورقة الأسئلة وورقة الإجابة. في الاختبار العربي: أسطر الوزارة يمينًا، والشعار في الوسط، والمدرسة والمادة والصف والمعلم يسارًا. وفي الإنجليزي: الأسطر يمينًا وبيانات الاختبار يسارًا.")
             }
         }
-        item {
+        if (page == "backup") item {
             Panel {
-                Text("بياناتك", fontWeight = FontWeight.SemiBold)
                 TextButton({ try { share(context, store.exportBackup(), "application/zip", "انسخ بياناتك احتياطًا") } catch (e: Exception) { backupMessage = e.message } }) {
                     Icon(Icons.Filled.Backup, null); Spacer(Modifier.width(6.dp)); Text("انسخ بياناتك احتياطًا")
                 }
@@ -278,9 +285,8 @@ fun SettingsScreen(app: AppState) {
                 Footer("كل بياناتك في هذا الجوال وحده: الكتب والاختبارات والطلاب والأوراق الممسوحة. احفظ نسخة في مكان آمن من حين لآخر.")
             }
         }
-        item {
+        if (page == "about") item {
             Panel {
-                Text("عن التطبيق", fontWeight = FontWeight.SemiBold)
                 Labeled("النسخة", BuildConfig.VERSION_NAME)
                 TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ibnkabed/gradal-app"))) }) { Text("Gradal على GitHub") }
                 Footer("مجاني ومفتوح المصدر. يكتب الاختبار من كتابك بالذكاء الاصطناعي، ويطبع أوراقه، ويصححها بالكاميرا.")
@@ -289,6 +295,7 @@ fun SettingsScreen(app: AppState) {
                 }
             }
         }
+    }
     }
 
     restoreUri?.let { uri ->

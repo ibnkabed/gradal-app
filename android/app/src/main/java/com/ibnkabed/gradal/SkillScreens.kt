@@ -44,7 +44,7 @@ private fun SkillClassPicker(app: AppState, quiz: Quiz, classId: String, onChang
 
 /** Why there is nothing to show yet. */
 @Composable
-private fun SkillsEmpty(quiz: Quiz, noPapers: Boolean) = Footer(when {
+fun SkillsEmpty(quiz: Quiz, noPapers: Boolean) = Footer(when {
     noPapers -> "لم تُمسح أوراق بعد."
     quiz.paperId == null -> "لا مهارات لهذا الاختبار بعد. وزّع أسئلته على المهارات من «عدّل المفتاح»."
     else -> "لا مهارات لهذا الاختبار بعد. اكتب مهارة كل سؤال من «عدّل الأسئلة»."

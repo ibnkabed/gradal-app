@@ -49,6 +49,17 @@ class MmCanvas(val c: Canvas) {
         c.drawLine(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), stroke)
     }
 
+    fun fillRound(x: Double, y: Double, w: Double, h: Double, r: Double, color: Int) {
+        fill.color = color; c.drawRoundRect(RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat()), r.toFloat(), r.toFloat(), fill)
+    }
+
+    /** A dotted line to write on. */
+    fun dotted(x1: Double, y: Double, x2: Double) {
+        fill.color = Color.BLACK
+        var x = minOf(x1, x2)
+        while (x < maxOf(x1, x2)) { c.drawRect(x.toFloat(), (y - 0.12).toFloat(), (x + 0.4).toFloat(), (y + 0.12).toFloat(), fill); x += 1.2 }
+    }
+
     /** A bubble: solid black when filled (no outline), else outlined #555555, 0.2 mm. */
     fun bubble(cx: Double, cy: Double, r: Double, filled: Boolean) {
         if (filled) { fill.color = Color.BLACK; c.drawCircle(cx.toFloat(), cy.toFloat(), r.toFloat(), fill) }
@@ -221,7 +232,7 @@ object AnswerSheetPDF {
     }
 
     /** The bordered header strip: the school lines and the quiz lines (or the Arabic letter grid), the logo in the middle. */
-    private fun header(c: MmCanvas, box: List<Double>, settings: Settings, quiz: Quiz, logo: Bitmap?) {
+    fun header(c: MmCanvas, box: List<Double>, settings: Settings, quiz: Quiz, logo: Bitmap?) {
         if (box.size < 4) return
         val (x0, y0, x1, y1) = box
         val h = y1 - y0
@@ -257,7 +268,11 @@ object AnswerSheetPDF {
 /** A scanned paper as its correction copy: the photo, green rings on accepted letters, red on wrong marks, points and the score. */
 object GradedPage {
     class Question(val bubbles: List<List<Double>>, val answer: String, val key: String, val earned: Double)
-    class Page(val image: Bitmap?, val questions: List<Question>, val earned: Double, val possible: Double, val scoreLabel: String, val noImage: String)
+    class Page(val image: Bitmap?, val questions: List<Question>, val earned: Double, val possible: Double, val scoreLabel: String, val noImage: String, val place: Place = Place.ANSWER_SHEET)
+
+    /** Where the score and the points go: beside an answer sheet's bubbles, or in a question paper's margin, whose first page alone carries the score. */
+    enum class Place { ANSWER_SHEET, PAPER_FIRST, PAPER_NEXT }
+    private const val PAPER_POINTS_X = 194.3
 
     const val WIDTH_MM = 210.0
     const val HEIGHT_MM = 297.0
@@ -279,11 +294,15 @@ object GradedPage {
                 if (accepted || marked) c.ring(q.bubbles[i][0], q.bubbles[i][1], ring, if (accepted) green else red, 0.5)
             }
             val dir = if (last[0] >= first[0]) 1.0 else -1.0
-            val ax = last[0] + dir * (r + 2.1)
-            if (counted) c.text(number(q.earned), ax, last[1], 2.6, MmCanvas.Anchor.MIDDLE, bold = true, color = if (q.earned > 0) green else red, vCenter = true)
-            else c.text("—", ax, last[1], 2.6, MmCanvas.Anchor.MIDDLE, bold = true, color = grey, vCenter = true)
+            val sheet = page.place == Place.ANSWER_SHEET
+            val ax = if (sheet) last[0] + dir * (r + 2.1) else PAPER_POINTS_X
+            val ay = if (sheet) last[1] else first[1]
+            if (counted) c.text(number(q.earned), ax, ay, 2.6, MmCanvas.Anchor.MIDDLE, bold = true, color = if (q.earned > 0) green else red, vCenter = true)
+            else c.text("—", ax, ay, 2.6, MmCanvas.Anchor.MIDDLE, bold = true, color = grey, vCenter = true)
         }
-        val bx = 157.0; val by = 162.0; val bw = 38.0; val bh = 26.0
+        if (page.place == Place.PAPER_NEXT) return
+        val bx = if (page.place == Place.ANSWER_SHEET) 157.0 else 86.0; val by = if (page.place == Place.ANSWER_SHEET) 162.0 else 6.0
+        val bw = 38.0; val bh = 26.0
         c.c.drawRoundRect(RectF(bx.toFloat(), by.toFloat(), (bx + bw).toFloat(), (by + bh).toFloat()), 2f, 2f, Paint().apply { color = Color.argb(240, 255, 255, 255) })
         c.strokeRect(bx, by, bw, bh, red, 0.6, 2.0)
         val percent = if (page.possible > 0) Math.round(page.earned / page.possible * 100).toInt() else 0
@@ -292,7 +311,8 @@ object GradedPage {
         c.text("$percent%", bx + bw / 2, by + 21.2, 3.6, MmCanvas.Anchor.MIDDLE, color = red, vCenter = true)
     }
 
-    fun pdf(pages: List<Page>, r: Double): ByteArray {
+    /** One page at a time: a class's photos do not fit in memory together. */
+    fun pdf(pages: Sequence<Page>, r: Double): ByteArray {
         val doc = PdfDocument()
         val k = AnswerSheetPDF.K
         pages.forEachIndexed { i, p ->
@@ -300,6 +320,7 @@ object GradedPage {
             page.canvas.scale(k.toFloat(), k.toFloat())
             draw(MmCanvas(page.canvas), p, r)
             doc.finishPage(page)
+            p.image?.recycle()
         }
         return ByteArrayOutputStream().also { doc.writeTo(it); doc.close() }.toByteArray()
     }
@@ -311,15 +332,30 @@ object GradedPage {
         return bmp
     }
 
+    /** The pages of one paper under each other, for the screen. */
+    fun column(pages: List<Bitmap>): Bitmap {
+        if (pages.size == 1) return pages[0]
+        val out = Bitmap.createBitmap(pages[0].width, pages.sumOf { it.height }, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out); var y = 0f
+        for (p in pages) { c.drawBitmap(p, 0f, y, null); y += p.height; p.recycle() }
+        return out
+    }
+
     fun number(v: Double) = if (v == Math.rint(v)) v.toLong().toString() else "%g".format(v).trimEnd('0').trimEnd('.')
 }
 
 /** Grayscale pictures to and from JPEG (the straightened review copy is kept as JPEG, like the iPhone app). */
 object GrayJpeg {
     fun encode(g: GrayImage, quality: Int = 85): ByteArray {
-        val px = IntArray(g.width * g.height) { val v = g.at(it); Color.rgb(v, v, v) }
-        val bmp = Bitmap.createBitmap(px, g.width, g.height, Bitmap.Config.ARGB_8888)
-        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+        // strip by strip: a question paper is up to four pages tall
+        val bmp = Bitmap.createBitmap(g.width, g.height, Bitmap.Config.ARGB_8888)
+        val px = IntArray(g.width * 64)
+        for (y in 0 until g.height step 64) {
+            val n = minOf(64, g.height - y)
+            for (i in 0 until n * g.width) { val v = g.at(y * g.width + i); px[i] = Color.rgb(v, v, v) }
+            bmp.setPixels(px, 0, g.width, 0, y, g.width, n)
+        }
+        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, quality, it); bmp.recycle() }.toByteArray()
     }
 
     fun gray(bmp: Bitmap): GrayImage {
@@ -327,6 +363,13 @@ object GrayJpeg {
         bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
         return GrayImage(bmp.width, bmp.height, ByteArray(px.size) { val c = px[it]; ((Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000).toByte() })
     }
+
+    /** Page n (of count) of a question paper's tall picture. */
+    fun part(file: File, n: Int, count: Int): Bitmap? = runCatching {
+        @Suppress("DEPRECATION") val d = android.graphics.BitmapRegionDecoder.newInstance(file.path, false)!!
+        val h = d.height / count
+        d.decodeRegion(android.graphics.Rect(0, n * h, d.width, (n + 1) * h), null).also { _ -> d.recycle() }
+    }.getOrNull()
 
     fun bitmap(file: File): Bitmap? = if (file.exists()) BitmapFactory.decodeFile(file.path) else null
 }
@@ -454,6 +497,18 @@ object Printing {
                 }.onFailure { cb.onWriteFailed(it.message) }
             }
         }, PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build())
+    }
+
+    /** The pages of a PDF as pictures for the screen, one by one; a class's sheets differ in the name alone, so a few are enough. */
+    fun pages(file: File, most: Int = 6, onPage: (Bitmap) -> Unit) {
+        android.graphics.pdf.PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
+            for (i in 0 until minOf(r.pageCount, most)) r.openPage(i).use { p ->
+                val bmp = Bitmap.createBitmap(1190, 1684, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                p.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                onPage(bmp)
+            }
+        }
     }
 
     /** Lays the HTML out in a WebView, then opens the print dialog (A4). The WebView must stay alive until then. */

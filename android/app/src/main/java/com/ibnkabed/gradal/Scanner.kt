@@ -68,15 +68,6 @@ class SheetAnalyzer(private val layouts: SheetLayouts, private val grids: () -> 
         try { frame(luma(image)) } finally { image.close() }
     }
 
-    private fun luma(image: ImageProxy): GrayImage {
-        val plane = image.planes[0]
-        val w = image.width; val h = image.height
-        val buf = plane.buffer; val row = plane.rowStride
-        val px = ByteArray(w * h)
-        for (y in 0 until h) { buf.position(y * row); buf.get(px, y * w, w) }
-        return rotate(GrayImage(w, h, px), image.imageInfo.rotationDegrees)
-    }
-
     private fun frame(gray: GrayImage) {
         val now = SystemClock.elapsedRealtime()
         val located = SheetReader.locate(gray, layouts)
@@ -103,12 +94,7 @@ class SheetAnalyzer(private val layouts: SheetLayouts, private val grids: () -> 
         if (key == previousKey) {
             previousKey = null; locked = true; lockedId = paperId; pending = true
             still { photo ->
-                var page: GrayImage? = null
-                if (photo != null) SheetReader.locate(photo, layouts)?.takeIf { it.code == read.quizCode && it.version == read.version }?.let {
-                    page = ReviewImage.warp(photo, it.h, layouts.pageWidthMm, layouts.pageHeightMm)
-                }
-                val review = page ?: ReviewImage.warp(gray, read.homography, layouts.pageWidthMm, layouts.pageHeightMm)
-                onEvent(ScanEvent.Accepted(read, GrayJpeg.encode(review), located.corners, gray.width, gray.height))
+                onEvent(ScanEvent.Accepted(read, GrayJpeg.encode(review(photo, gray, read, layouts)), located.corners, gray.width, gray.height))
                 pending = false
             }
         } else {
@@ -118,6 +104,22 @@ class SheetAnalyzer(private val layouts: SheetLayouts, private val grids: () -> 
     }
 
     companion object {
+        fun luma(image: ImageProxy): GrayImage {
+            val plane = image.planes[0]
+            val w = image.width; val h = image.height
+            val buf = plane.buffer; val row = plane.rowStride
+            val px = ByteArray(w * h)
+            for (y in 0 until h) { buf.position(y * row); buf.get(px, y * w, w) }
+            return rotate(GrayImage(w, h, px), image.imageInfo.rotationDegrees)
+        }
+
+        /** The accepted paper's review copy: from the still when it shows the same paper, else from the frame. */
+        fun review(photo: GrayImage?, frame: GrayImage, read: SheetRead, layouts: SheetLayouts): GrayImage {
+            val at = photo?.let { SheetReader.locate(it, layouts) }?.takeIf { it.code == read.quizCode && it.version == read.version }
+            return if (at != null) ReviewImage.warp(photo, at.h, layouts.pageWidthMm, layouts.pageHeightMm)
+                else ReviewImage.warp(frame, read.homography, layouts.pageWidthMm, layouts.pageHeightMm)
+        }
+
         /** The frame turned upright, so the reader sees what the screen shows. */
         fun rotate(g: GrayImage, degrees: Int): GrayImage {
             if (degrees % 360 == 0) return g
@@ -131,11 +133,63 @@ class SheetAnalyzer(private val layouts: SheetLayouts, private val grids: () -> 
     }
 }
 
+/** The sheet's outline over the picture (the frame is fitted like the preview). */
+@Composable
+fun Outline(corners: List<Pt>, w: Int, h: Int) = Canvas(Modifier.fillMaxSize()) {
+    val s = minOf(size.width / w, size.height / h)
+    val ox = (size.width - w * s) / 2; val oy = (size.height - h * s) / 2
+    val path = Path().apply { corners.forEachIndexed { i, p -> val x = (ox + p.x * s).toFloat(); val y = (oy + p.y * s).toFloat(); if (i == 0) moveTo(x, y) else lineTo(x, y) }; close() }
+    drawPath(path, Color(0xFF1F9A6E), style = Stroke(width = 6f))
+}
+
+/** The camera's live picture, its frames given to the analyzer that `make` builds from a still taker and a way back to the main thread. */
+@Composable
+fun CameraFeed(modifier: Modifier, make: (still: ((GrayImage?) -> Unit) -> Unit, main: (() -> Unit) -> Unit) -> ImageAnalysis.Analyzer, onCamera: (Camera) -> Unit) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    var denied by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; denied = !it }
+    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val gone = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    DisposableEffect(Unit) { onDispose { gone.set(true); provider?.unbindAll(); executor.shutdown() } }
+    Box(modifier.background(Color.Black)) {
+        if (granted) AndroidView({ ctx ->
+            val view = PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
+            val main = ContextCompat.getMainExecutor(ctx)
+            val future = ProcessCameraProvider.getInstance(ctx)
+            future.addListener({
+                if (gone.get()) return@addListener
+                val p = future.get(); provider = p
+                val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+                val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
+                val analysis = ImageAnalysis.Builder().setTargetResolution(android.util.Size(1080, 1920)).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                analysis.setAnalyzer(executor, make({ done ->
+                    if (!executor.isShutdown) capture.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
+                        override fun onCaptureSuccess(image: ImageProxy) {
+                            val bytes = runCatching { val b = image.planes[0].buffer; ByteArray(b.remaining()).also { b.get(it) } }.getOrNull()
+                            val rotation = image.imageInfo.rotationDegrees
+                            image.close()
+                            done(bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { SheetAnalyzer.rotate(GrayJpeg.gray(it), rotation) })
+                        }
+                        override fun onError(exception: ImageCaptureException) = done(null)
+                    })
+                }) { action -> main.execute { if (!gone.get()) action() } })
+                p.unbindAll()
+                // a phone without a back camera shows no picture
+                runCatching { onCamera(p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, capture)) }
+            }, main)
+            view
+        }, Modifier.fillMaxSize())
+        else if (denied) Text("اسمح لـ Gradal باستعمال الكاميرا من إعدادات الجوال لتصحيح الأوراق.", Modifier.align(Alignment.Center).padding(24.dp), color = Color.White, textAlign = TextAlign.Center)
+    }
+}
+
 /** The scanner: point the camera at a paper until its four black squares show; it is graded and saved by itself, no button. */
 @Composable
 fun ScannerScreen(app: AppState, close: () -> Unit) {
-    val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
     val store = app.store
     val idle = "وجّه الكاميرا إلى الورقة حتى تظهر مربعاتها السوداء الأربعة في الزوايا. تُصحَّح وتُحفظ وحدها، بلا زر"
     var status by remember { mutableStateOf(if (store.layout == null) "ملف تخطيط الأوراق مفقود من التطبيق." else idle) }
@@ -143,70 +197,29 @@ fun ScannerScreen(app: AppState, close: () -> Unit) {
     var lastCard by remember { mutableStateOf<ResultCard?>(null) }
     var count by remember { mutableIntStateOf(0) }
     var torch by remember { mutableStateOf(false) }
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    var denied by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; denied = !it }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     var camera by remember { mutableStateOf<Camera?>(null) }
-    val executor = remember { Executors.newSingleThreadExecutor() }
     val beep = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80) }.getOrNull() }
-    DisposableEffect(Unit) { onDispose { executor.shutdown(); beep?.release(); camera?.cameraControl?.enableTorch(false) } }
+    DisposableEffect(Unit) { onDispose { beep?.release() } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val layouts = store.layout
-        if (granted && layouts != null) {
-            AndroidView({ ctx ->
-                val view = PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
-                val providerFuture = ProcessCameraProvider.getInstance(ctx)
-                providerFuture.addListener({
-                    val provider = providerFuture.get()
-                    val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-                    val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
-                    val analysis = ImageAnalysis.Builder().setTargetResolution(android.util.Size(1080, 1920))
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                    val main = ContextCompat.getMainExecutor(ctx)
-                    analysis.setAnalyzer(executor, SheetAnalyzer(layouts, { store.scanGrids }, { done ->
-                        capture.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
-                            override fun onCaptureSuccess(image: ImageProxy) {
-                                val bytes = runCatching { val b = image.planes[0].buffer; ByteArray(b.remaining()).also { b.get(it) } }.getOrNull()
-                                val rotation = image.imageInfo.rotationDegrees
-                                image.close()
-                                done(bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { SheetAnalyzer.rotate(GrayJpeg.gray(it), rotation) })
-                            }
-                            override fun onError(exception: ImageCaptureException) = done(null)
-                        })
-                    }) { event ->
-                        main.execute {
-                            when (event) {
-                                ScanEvent.Nothing -> { outline = null; status = if (lastCard == null) idle else "ضع الورقة التالية" }
-                                is ScanEvent.Blocked -> { outline = Triple(event.corners, event.w, event.h)
-                                    status = if (event.known) "افتح الاختبار واحفظه من جديد لتجهيز ورقته" else "ورقة اختبار غير موجود في هذا الجوال (${event.code})" }
-                                is ScanEvent.Seen -> { outline = Triple(event.corners, event.w, event.h); status = if (event.holding) "تم حفظ هذه الورقة. ضع الورقة التالية" else "ثبّت الجوال…" }
-                                is ScanEvent.Accepted -> {
-                                    outline = Triple(event.corners, event.w, event.h)
-                                    val card = store.addScan(event.read, event.jpeg)
-                                    if (card != null) { lastCard = card; count++; status = "تم حفظ الورقة"; beep?.startTone(ToneGenerator.TONE_PROP_ACK, 150) }
-                                    else status = "اختبار غير معروف (${event.read.quizCode})"
-                                }
-                            }
-                        }
-                    })
-                    provider.unbindAll()
-                    camera = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, capture)
-                }, ContextCompat.getMainExecutor(ctx))
-                view
-            }, Modifier.fillMaxSize())
-            // the sheet's outline over the picture (the frame is fitted like the preview)
-            Canvas(Modifier.fillMaxSize()) {
-                val o = outline ?: return@Canvas
-                val s = minOf(size.width / o.second, size.height / o.third)
-                val ox = (size.width - o.second * s) / 2; val oy = (size.height - o.third * s) / 2
-                val path = Path().apply { o.first.forEachIndexed { i, p -> val x = (ox + p.x * s).toFloat(); val y = (oy + p.y * s).toFloat(); if (i == 0) moveTo(x, y) else lineTo(x, y) }; close() }
-                drawPath(path, Color(0xFF34C759), style = Stroke(width = 5f))
-            }
-        } else if (denied) {
-            Text("اسمح لـ Gradal باستعمال الكاميرا من إعدادات الجوال لتصحيح الأوراق.", Modifier.align(Alignment.Center).padding(24.dp), color = Color.White, textAlign = TextAlign.Center)
-        }
+        if (layouts != null) CameraFeed(Modifier.fillMaxSize(), { still, main ->
+            SheetAnalyzer(layouts, { store.scanGrids }, still) { event -> main {
+                when (event) {
+                    ScanEvent.Nothing -> { outline = null; status = if (lastCard == null) idle else "ضع الورقة التالية" }
+                    is ScanEvent.Blocked -> { outline = Triple(event.corners, event.w, event.h)
+                        status = if (event.known) "افتح الاختبار واحفظه من جديد لتجهيز ورقته" else "ورقة اختبار غير موجود في هذا الجوال (${event.code})" }
+                    is ScanEvent.Seen -> { outline = Triple(event.corners, event.w, event.h); status = if (event.holding) "تم حفظ هذه الورقة. ضع الورقة التالية" else "ثبّت الجوال…" }
+                    is ScanEvent.Accepted -> {
+                        outline = Triple(event.corners, event.w, event.h)
+                        val card = store.addScan(event.read, event.jpeg)
+                        if (card != null) { lastCard = card; count++; status = "تم حفظ الورقة"; beep?.startTone(ToneGenerator.TONE_PROP_ACK, 150) }
+                        else status = "اختبار غير معروف (${event.read.quizCode})"
+                    }
+                }
+            } }
+        }) { camera = it }
+        outline?.let { Outline(it.first, it.second, it.third) }
 
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(close) { Icon(Icons.Filled.Close, "إغلاق", tint = Color.White) }

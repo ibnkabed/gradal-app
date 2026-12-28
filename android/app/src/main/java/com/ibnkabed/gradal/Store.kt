@@ -22,7 +22,7 @@ class StoreError(message: String) : Exception(message)
 data class ResultCard(val quizName: String, val name: String, val known: Boolean, val score: String, val percent: Int?)
 
 /** One printable paper of a quiz. */
-data class PrintItem(val kind: String, val classId: String?, val title: String) { val id get() = if (classId != null) "class-$classId" else kind }
+data class PrintItem(val kind: String, val classId: String?, val title: String, val note: String = "") { val id get() = if (classId != null) "class-$classId" else kind }
 
 /**
  * Everything Gradal keeps, in the app's own files: store.json, books/<id>.pdf, scans/<id>.jpg and prints/<quizId>/ —
@@ -45,6 +45,9 @@ class Store(private val context: Context, val folder: File = File(context.filesD
     var version by mutableIntStateOf(0); private set
 
     val layout: SheetLayouts? = runCatching { SheetLayouts(JSONObject(context.assets.open("sheet-layouts.json").use { it.readBytes().toString(Charsets.UTF_8) })) }.getOrNull()
+
+    /** The frame of the self-grading question paper. */
+    val paperLayout: SheetLayouts? = runCatching { SheetLayouts(JSONObject(context.assets.open("paper-layout.json").use { it.readBytes().toString(Charsets.UTF_8) })) }.getOrNull()
 
     init {
         PDFBoxResourceLoader.init(context.applicationContext)
@@ -70,6 +73,12 @@ class Store(private val context: Context, val folder: File = File(context.filesD
             val q = quizzes[i]
             if (q.deleted || q.sheet?.version == SheetGeometry.VERSION) continue
             runCatching { SheetGeometry.compute(q.questionCount, q.sections, q.isArabic, l) }.getOrNull()?.let { quizzes[i] = q.copy(sheet = it); changed = true }
+        }
+        for (i in quizzes.indices) {
+            val q = quizzes[i]
+            if (q.deleted || q.paperSheet?.version == paperLayout?.version) continue
+            val made = layOutPaper(q, paper(q.paperId) ?: continue, false)
+            if (made.paperReady) { quizzes[i] = made; changed = true }
         }
         if (changed) { clearAllPrints(); save() }
     }
@@ -154,9 +163,22 @@ class Store(private val context: Context, val folder: File = File(context.filesD
 
     // quizzes
 
-    private fun freeCode(): Int { val used = quizzes.map { it.code }.toSet(); return (1000..9999).filter { it !in used }.randomOrNull() ?: 1000 }
+    private fun freeCode(): Int { val used = quizzes.flatMap { q -> listOf(q.code) + q.paperSheets.map { it.code } }.toSet(); return (1000..9999).filter { it !in used }.randomOrNull() ?: 1000 }
 
-    fun saveQuiz(input: Quiz): Quiz {
+    /**
+     * The self-grading question paper's places. When the bubbles moved, the new layout gets a code of its own; the copies
+     * printed before stay readable while they ask the same questions in the same order.
+     */
+    private fun layOutPaper(quiz: Quiz, paper: Paper, keepOld: Boolean): Quiz {
+        val old = if (keepOld) quiz.paperSheets.filter { it.questions.size == quiz.questionCount } else emptyList()
+        val made = paperLayout?.let { GradedPaperPDF.make(quiz, paper, settings, it, old.lastOrNull()?.code ?: 1000, null) }?.sheet ?: return quiz.copy(paperSheets = emptyList())
+        if (old.lastOrNull()?.matches(made) == true) return quiz.copy(paperSheets = old)
+        var code: Int
+        do code = freeCode() while (code == quiz.code || quiz.paperSheets.any { it.code == code })
+        return quiz.copy(paperSheets = (old + made.copy(code = code)).takeLast(4))
+    }
+
+    fun saveQuiz(input: Quiz, newPaper: Paper? = null): Quiz {
         val l = layout ?: throw StoreError("ملف شكل الورقة مفقود من التطبيق")
         val name = input.name.trim()
         if (name.isEmpty()) throw StoreError("اكتب اسم الاختبار")
@@ -164,6 +186,8 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         var quiz = input.copy(name = name, questionCount = n, points = (input.points + List(maxOf(0, n - input.points.size)) { 1.0 }).take(n))
         if (quiz.code == 0) quiz = quiz.copy(code = freeCode())
         quiz = quiz.copy(sheet = SheetGeometry.compute(n, quiz.sections, quiz.isArabic, l))
+        val oldPaper = paper(quiz.paperId)
+        (newPaper ?: oldPaper)?.let { p -> quiz = layOutPaper(quiz, p, oldPaper?.questions?.map { it.id } == p.questions.map { it.id }) }
         val i = quizzes.indexOfFirst { it.id == quiz.id }
         if (i >= 0) quizzes[i] = quiz else quizzes += quiz
         for (j in scans.indices) if (scans[j].quizId == quiz.id) { val (e, p) = Grading.grade(quiz, scans[j].answers); scans[j] = scans[j].copy(earned = e, possible = p) }
@@ -251,7 +275,7 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         val header = QuizHeader(req.subject, req.name, req.grade, teacherLine(req.language))
         val base = quiz(input.quizId) ?: Quiz.make(0, req.name, today(), req.classIds, req.language, key, sections, header, input.id)
         val saved = saveQuiz(base.copy(name = req.name, classIds = req.classIds, language = req.language, key = key, points = List(key.size) { 1.0 },
-            sections = sections, header = header, paperId = input.id))
+            sections = sections, header = header, paperId = input.id), input.copy(questions = questions))
         saveDraft(input.copy(questions = questions, quizId = saved.id))
         return saved
     }
@@ -319,6 +343,32 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         return card(scan, quiz)
     }
 
+    /** The students of the quiz's classes, by number. */
+    fun roster(quiz: Quiz) = quiz.classIds.flatMap { studentsInClass(it) }.distinctBy { it.id }.sortedWith(compareBy({ it.gradalId }, { it.name }))
+
+    /** The students to pick from for a question paper: the quiz's own, or every current one when it has no class. */
+    fun paperStudents(quiz: Quiz) = roster(quiz).ifEmpty { activeStudents.filter { it.active }.sortedBy { it.gradalId } }
+
+    /** The student's class in this quiz. */
+    fun className(student: Student, quiz: Quiz) = className(student.classIds.firstOrNull { it in quiz.classIds } ?: student.classIds.firstOrNull() ?: "")
+
+    /** The counted paper of each known student. */
+    fun scansByStudent(quiz: Quiz): Map<String, Scan> {
+        val out = HashMap<String, Scan>()
+        for (scan in countedScans(quiz)) resolvedStudent(scan, quiz)?.let { if (it.id !in out) out[it.id] = scan }
+        return out
+    }
+
+    /** Saves a question paper once all its pages are read; the student was picked by the teacher. */
+    fun addPaperScan(quiz: Quiz, student: Student, answers: List<String>, code: Int, jpeg: ByteArray?): Scan {
+        val id = newId()
+        val hasImage = jpeg != null && runCatching { imageFile(id).writeBytes(jpeg) }.isSuccess
+        val (e, p) = Grading.grade(quiz, answers)
+        val scan = Scan(id, quiz.id, student.id, student.gradalId, answers, e, p, stamp(), false, hasImage, paperCode = code)
+        scans += scan; save()
+        return scan
+    }
+
     fun updateScan(scan: Scan) {
         val i = scans.indexOfFirst { it.id == scan.id }; if (i < 0) return
         val q = quiz(scan.quizId)
@@ -331,12 +381,14 @@ class Store(private val context: Context, val folder: File = File(context.filesD
     // printing
 
     fun printItems(quiz: Quiz): List<PrintItem> {
-        val items = ArrayList<PrintItem>()
-        if (paper(quiz.paperId) != null) { items += PrintItem("paper", null, "ورقة الأسئلة"); items += PrintItem("model", null, "نموذج الإجابة") }
-        items += PrintItem("key", null, "ورقة الإجابة — المفتاح")
-        for (cid in quiz.classIds) { val n = studentsInClass(cid).size; if (n > 0) items += PrintItem("students", cid, "أوراق الإجابة — ${className(cid)} (${studentsWord(n)})") }
-        items += PrintItem("blank", null, "ورقة إجابة فارغة")
-        return items
+        val paper = paper(quiz.paperId)
+        val graded = if (quiz.paperReady) listOf(PrintItem("graded", null, "ورقة الأسئلة للتصحيح", "الأسئلة والدوائر في ورقة واحدة، " + pagesWord(quiz.paperSheet!!.pages))) else emptyList()
+        val rest = ArrayList<PrintItem>()
+        if (paper != null) rest += PrintItem("paper", null, "ورقة الأسئلة", "للاستعمال مع ورقة الإجابة")
+        for (cid in quiz.classIds) { val n = studentsInClass(cid).size; if (n > 0) rest += PrintItem("students", cid, "أوراق الإجابة ${className(cid)}", "باسم كل طالب، " + sheetsWord(n)) }
+        rest += PrintItem("blank", null, "ورقة إجابة فارغة", "يظلّل الطالب رقمه بنفسه")
+        val items = if (paper?.request?.answerWay == AnswerWay.SHEET) rest + graded else graded + rest      // the way chosen for this test comes first
+        return items + (if (paper != null) listOf(PrintItem("model", null, "نموذج الإجابة", "للمعلم")) else emptyList()) + PrintItem("key", null, "مفتاح ورقة الإجابة", "للمعلم")
     }
 
     private fun safe(name: String, fallback: String) = name.filter { it !in "/\\:?*\"<>|" }.trim().ifEmpty { fallback }
@@ -346,6 +398,18 @@ class Store(private val context: Context, val folder: File = File(context.filesD
         val dir = File(prints, quiz.id).apply { mkdirs() }
         val file = File(dir, "${safe(quiz.name, "Gradal")} - ${item.title.replace("/", "-")}.pdf")
         if (file.exists()) return file
+        if (item.kind == "graded") {
+            val sheet = quiz.paperSheet
+            val made = paper(quiz.paperId)?.let { p -> paperLayout?.let { l -> sheet?.let { GradedPaperPDF.make(quiz, p, settings, l, it.code, logoBitmap()) } } }
+            if (sheet == null || made == null) throw StoreError("تعذّر تجهيز ورقة الأسئلة للتصحيح")
+            if (!made.sheet.matches(sheet)) {        // a system update changed the font: this printing has new places
+                val saved = saveQuiz(quiz)
+                if (saved.paperSheet == sheet) throw StoreError("تعذّر تجهيز ورقة الأسئلة للتصحيح")
+                return sheetFile(item, saved)
+            }
+            file.writeBytes(made.pdf)
+            return file
+        }
         val l = layout ?: throw StoreError("ملف شكل الورقة مفقود من التطبيق")
         val people = if (item.kind == "students" && item.classId != null) studentsInClass(item.classId).map { SheetPerson(it.name, it.gradalId, className(item.classId)) } else emptyList()
         file.writeBytes(AnswerSheetPDF.make(quiz, people, settings, l, item.kind == "key", logoBitmap()))
@@ -364,17 +428,30 @@ class Store(private val context: Context, val folder: File = File(context.filesD
 
     // record sheet and correction copies
 
-    fun recordFile(quiz: Quiz): File {
+    /** The quiz's classes with each student's points per question. */
+    private fun recordClasses(quiz: Quiz): List<RecordClass> {
         val counted = countedScans(quiz)
-        val byStudent = HashMap<String, Scan>()
-        for (scan in counted) resolvedStudent(scan, quiz)?.let { if (it.id !in byStudent) byStudent[it.id] = scan }
+        val byStudent = scansByStudent(quiz)
         var recordClasses = quiz.classIds.mapNotNull { id -> classes.firstOrNull { it.id == id && !it.deleted } }.map { cls ->
             RecordClass(cls.name, studentsInClass(cls.id).map { st -> RecordStudent(st.gradalId, st.name, byStudent[st.id]?.let { Grading.perQuestion(quiz, it.answers) }) })
         }
         if (recordClasses.isEmpty()) recordClasses = listOf(RecordClass(quiz.name.ifEmpty { "السجل" }, counted.mapNotNull { scan ->
             resolvedStudent(scan, quiz)?.let { RecordStudent(it.gradalId, it.name, Grading.perQuestion(quiz, scan.answers)) }
         }))
-        val data = RecordSheet.workbook(recordClasses, quiz.questionCount, quiz.sections.map { RecordSection(it.name, it.from, it.to) })
+        return recordClasses
+    }
+
+    fun gradeReport(quiz: Quiz) = GradeReport(quiz.name, (0 until quiz.questionCount).map { if (quiz.key.getOrElse(it) { "" }.isEmpty()) 0.0 else quiz.point(it) },
+        quiz.sections.map { RecordSection(it.name, it.from, it.to) }, recordClasses(quiz))
+
+    /** A grade report as a PDF or an Excel file, for printing and sharing. */
+    fun reportFile(quiz: Quiz, kind: ReportKind, pdf: Boolean): File {
+        val report = gradeReport(quiz)
+        return File(outDir(), "${safe(quiz.name, "Gradal")} - ${kind.title}.${if (pdf) "pdf" else "xlsx"}").apply { writeBytes(if (pdf) report.pdf(kind) else report.workbook(kind)) }
+    }
+
+    fun recordFile(quiz: Quiz): File {
+        val data = RecordSheet.workbook(recordClasses(quiz), quiz.questionCount, quiz.sections.map { RecordSection(it.name, it.from, it.to) })
         return File(outDir(), "${safe(quiz.name, "Record")} (${quiz.code}).xlsx").apply { writeBytes(data) }
     }
 
@@ -391,13 +468,29 @@ class Store(private val context: Context, val folder: File = File(context.filesD
             if (quiz.isArabic) "صورة هذه الورقة غير متاحة" else "No photo of this paper")
     }
 
+    /** The pages of the paper's correction copy: one, or a question paper's own pages. */
+    fun gradedPages(scan: Scan, quiz: Quiz): Sequence<GradedPage.Page> {
+        val sheet = quiz.paperSheets.firstOrNull { it.code == scan.paperCode } ?: return sequenceOf(scan).map { gradedPage(it, quiz) }
+        val earned = Grading.perQuestion(quiz, scan.answers)
+        val (e, p) = grade(scan, quiz)
+        return (0 until sheet.pages).asSequence().map { n ->
+            GradedPage.Page(GrayJpeg.part(imageFile(scan.id), n, sheet.pages), sheet.indices(n).filter { it < quiz.questionCount }.map { i ->
+                GradedPage.Question(sheet.questions[i].bubbles, scan.answers.getOrElse(i) { "" }, quiz.key.getOrElse(i) { "" }, earned.getOrElse(i) { 0.0 })
+            }, e, p, if (quiz.isArabic) "الدرجة" else "Score", if (quiz.isArabic) "صورة هذه الورقة غير متاحة" else "No photo of this paper",
+                if (n == 0) GradedPage.Place.PAPER_FIRST else GradedPage.Place.PAPER_NEXT)
+        }
+    }
+
+    /** The correction copy for the screen, a question paper's pages under each other. */
+    fun gradedImage(scan: Scan, quiz: Quiz): Bitmap = GradedPage.column(gradedPages(scan, quiz).map { GradedPage.image(it, bubbleRadiusMm) }.toList())
+
     fun gradedPapersFile(quiz: Quiz): File {
         fun rank(scan: Scan): Triple<Int, Int, String> {
             val st = resolvedStudent(scan, quiz) ?: return Triple(Int.MAX_VALUE, Int.MAX_VALUE, scan.gradalId)
             return Triple(quiz.classIds.indexOfFirst { it in st.classIds }.let { if (it < 0) quiz.classIds.size else it }, st.order, st.name)
         }
         val list = countedScans(quiz).sortedWith(compareBy({ rank(it).first }, { rank(it).second }, { rank(it).third }))
-        val data = GradedPage.pdf(list.map { gradedPage(it, quiz) }, bubbleRadiusMm)
+        val data = GradedPage.pdf(list.asSequence().flatMap { gradedPages(it, quiz) }, bubbleRadiusMm)
         return File(outDir(), "${safe(quiz.name, "Papers")} (${quiz.code}) — ${if (quiz.isArabic) "الأوراق المصححة" else "Graded papers"}.pdf").apply { writeBytes(data) }
     }
 

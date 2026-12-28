@@ -12,10 +12,10 @@ val sign = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-// The answer-sheet layout is the repository's shared/sheet-layouts.json, the same file the iPhone app bundles.
+// The two papers' layouts are the repository's shared/*.json, the same files the iPhone app bundles.
 val layoutAssets = layout.buildDirectory.dir("generated/layoutAssets").get().asFile
 val copyLayout by tasks.registering(Copy::class) {
-    from(rootProject.file("../shared/sheet-layouts.json"))
+    from(rootProject.file("../shared/sheet-layouts.json"), rootProject.file("../shared/paper-layout.json"))
     into(layoutAssets)
 }
 
@@ -45,7 +45,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 3 + commitCount     // the base is never lowered
-        versionName = "2.9"
+        versionName = "3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

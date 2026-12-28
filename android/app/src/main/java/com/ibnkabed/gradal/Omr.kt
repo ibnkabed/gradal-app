@@ -30,11 +30,13 @@ class SheetLayouts(o: JSONObject) {
     }
     val bubbleDiameterMm = o.getDouble("bubbleDiameterMm")
     val choices = o.getJSONArray("choices").let { a -> (0 until a.length()).map { a.getString(it) } }
-    val idDigits = o.getInt("idDigits")
-    val idBubbles = points3(o.getJSONArray("idBubbles"))
-    val questionBubbles = points3(o.getJSONArray("questionBubbles"))
+    // the question paper (paper-layout.json) has no ID block and no grid of its own
+    val idDigits = o.optInt("idDigits")
+    val idBubbles = o.optJSONArray("idBubbles")?.let { points3(it) } ?: emptyList()
+    val questionBubbles = o.optJSONArray("questionBubbles")?.let { points3(it) } ?: emptyList()
     val print = o.getJSONObject("print").let { p ->
-        Print(nums(p.getJSONArray("headerBox")), nums(p.getJSONArray("nameBox")), nums(p.getJSONArray("infoAt")), nums(p.getJSONArray("idLabelAt")), nums(p.getJSONArray("idBoxesY")))
+        fun at(key: String) = p.optJSONArray(key)?.let { nums(it) } ?: emptyList()
+        Print(at("headerBox"), at("nameBox"), at("infoAt"), at("idLabelAt"), at("idBoxesY"))
     }
 
     companion object {
@@ -551,6 +553,13 @@ object ReviewImage {
             }
         }
         return stretched(GrayImage(W, H, out))
+    }
+
+    /** The pages of a question paper as one tall image, page 1 on top. */
+    fun column(pages: List<GrayImage>): GrayImage {
+        val out = ByteArray(pages.sumOf { it.pixels.size }); var at = 0
+        for (p in pages) { p.pixels.copyInto(out, at); at += p.pixels.size }
+        return GrayImage(pages[0].width, pages.sumOf { it.height }, out)
     }
 
     /** Levels: the darkest 0.5% go to black and the paper (the median) to white. */
