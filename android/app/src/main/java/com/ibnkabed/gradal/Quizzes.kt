@@ -481,7 +481,7 @@ fun NewFromBookScreen(app: AppState) {
 @Composable
 fun PaperReviewScreen(app: AppState, paperId: String) {
     val store = app.store
-    var paper by remember { mutableStateOf(store.paper(paperId)) }
+    var paper by remember(paperId) { mutableStateOf(store.paper(paperId)) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val p = paper ?: run { Column { Bar("", app::back); Footer("المسودة غير موجودة.") }; return }
