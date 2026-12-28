@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -78,7 +79,7 @@ data class LinkedProvider(val id: String, val model: String, val linkedAt: Strin
 interface Ai {
     val linked: List<LinkedProvider>
     suspend fun chat(messages: List<Pair<String, String>>, jsonMode: Boolean = true, exclude: Set<String> = emptySet(), temperature: Double = 0.7): Pair<String, String>
-    suspend fun gemini(file: ByteArray, mime: String, prompt: String, missing: String): String
+    suspend fun gemini(files: List<ByteArray>, mime: String, prompt: String, missing: String): String
 }
 
 /**
@@ -89,6 +90,9 @@ class AIClient(context: Context) : Ai {
     companion object {
         const val USER_AGENT = "Gradal/1.0 (+https://github.com/ibnkabed/gradal-app)"
     }
+
+    /** The longest text a provider was found to take (after an HTTP 413), so the next call starts from it. */
+    private val textLimits = HashMap<String, Int>()
 
     private val prefs = context.getSharedPreferences("gradal.ai", Context.MODE_PRIVATE)
     override val linked = mutableStateListOf<LinkedProvider>()
@@ -126,21 +130,27 @@ class AIClient(context: Context) : Ai {
         for (entry in providers) {
             val p = AIProviders.provider(entry.id) ?: continue
             val key = key(entry.id) ?: continue
-            val body = JSONObject().put("model", entry.model).put("temperature", temperature)
-                .put("messages", JSONArray(messages.map { JSONObject().put("role", it.first).put("content", it.second) }))
+            fun content() = (textLimits[p.id]?.let { ExamMaker.shorten(messages, it) } ?: messages)
+                .let { m -> JSONArray(m.map { JSONObject().put("role", it.first).put("content", it.second) }) }
+            val body = JSONObject().put("model", entry.model).put("temperature", temperature).put("messages", content())
             if (jsonMode && p.id != "cerebras") body.put("response_format", JSONObject().put("type", "json_object"))
             var attempt = 0
-            while (attempt < 3) {
+            while (true) {
                 try {
                     val reply = request(p.base + "/chat/completions", key, body, 180)
                     val text = reply.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
                     if (text.isNotBlank()) { noteError(p.id, null); return text to p.id }
                     problems += "${p.name}: ردّ غير متوقع من المزوّد"; break
                 } catch (e: HttpFailure) {
-                    if (e.code == 400 && body.has("response_format")) { body.remove("response_format"); attempt++; continue }
-                    if (e.code == 429 && attempt == 0) { delay(4000); attempt++; continue }
+                    if (e.code == 400 && body.has("response_format")) { body.remove("response_format"); continue }
+                    if (e.code == 413) {      // too long for this provider's plan: excerpts of the same text
+                        val half = minOf(textLimits[p.id] ?: Int.MAX_VALUE, ExamMaker.textLength(messages)) / 2
+                        if (half >= ExamMaker.SMALLEST_TEXT) { textLimits[p.id] = half; body.put("messages", content()); continue }
+                    }
+                    val wait = e.retryIn(attempt)
+                    if (wait != null) { delay(wait); attempt++; continue }
                     val t = errorText(e); problems += "${p.name}: $t"; noteError(p.id, t); break
-                } catch (e: Exception) {
+                } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     problems += "${p.name}: ${errorText(e)}"; break
                 }
             }
@@ -148,26 +158,38 @@ class AIClient(context: Context) : Ai {
         throw AIError("لم ينجح أي مزوّد: " + problems.joinToString("؛ "))
     }
 
-    /** Gemini's own API with one file (a PDF, or a bank question's figure) and a prompt. */
-    override suspend fun gemini(file: ByteArray, mime: String, prompt: String, missing: String): String {
+    /** Gemini's own API with images or a PDF (a book's pages, a class list) and a prompt. */
+    override suspend fun gemini(files: List<ByteArray>, mime: String, prompt: String, missing: String): String {
         val g = linked.firstOrNull { it.id == "gemini" } ?: throw AIError(missing)
         val key = key("gemini") ?: throw AIError(missing)
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
-            .put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", Base64.encodeToString(file, Base64.NO_WRAP))))
-            .put(JSONObject().put("text", prompt))))).put("generationConfig", JSONObject().put("temperature", 0.2))
-        val reply = try {
-            send("https://generativelanguage.googleapis.com/v1beta/models/${g.model}:generateContent", body, 300, mapOf("x-goog-api-key" to key))
-        } catch (e: Exception) { throw AIError("Gemini: " + errorText(e)) }
+        val sent = JSONArray()
+        files.forEach { sent.put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", Base64.encodeToString(it, Base64.NO_WRAP)))) }
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", sent.put(JSONObject().put("text", prompt)))))
+            .put("generationConfig", JSONObject().put("temperature", 0.2))
+        var attempt = 0
+        var reply: JSONObject? = null
+        while (reply == null) {
+            try {
+                reply = send("https://generativelanguage.googleapis.com/v1beta/models/${g.model}:generateContent", body, 300, mapOf("x-goog-api-key" to key))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                val wait = (e as? HttpFailure)?.retryIn(attempt) ?: throw AIError("Gemini: " + errorText(e))
+                delay(wait); attempt++
+            }
+        }
         val parts = reply.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return ""
         return (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
     }
 
-    suspend fun geminiPDF(pdf: ByteArray, prompt: String) =
-        gemini(pdf, "application/pdf", prompt, "هذا الكتاب صور لا نص فيها، ويقرؤه Gemini وحده: اربط Gemini من «الإعدادات».")
-
     // private
 
-    private class HttpFailure(val code: Int) : IOException("HTTP $code")
+    private class HttpFailure(val code: Int, val retryAfter: Long? = null) : IOException("HTTP $code") {
+        /** How long to wait before asking again, or null: a busy server (5xx) or a passing limit (429), twice at most. */
+        fun retryIn(attempt: Int): Long? = when {
+            attempt >= 2 || (code != 429 && code !in 500..599) -> null
+            retryAfter != null -> if (retryAfter <= 60) (retryAfter + 1) * 1000 else null
+            else -> if (attempt == 0) 4_000L else 12_000L
+        }
+    }
 
     private suspend fun request(url: String, key: String, body: JSONObject?, timeout: Int) =
         send(url, body, timeout, mapOf("Authorization" to "Bearer $key", "HTTP-Referer" to "https://github.com/ibnkabed/gradal-app", "X-Title" to "Gradal"))
@@ -180,7 +202,7 @@ class AIClient(context: Context) : Ai {
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body.toString().toByteArray()) } }
         val code = c.responseCode
-        if (code !in 200..299) { c.errorStream?.close(); throw HttpFailure(code) }
+        if (code !in 200..299) { val after = c.getHeaderField("Retry-After")?.trim()?.toDoubleOrNull()?.toLong(); c.errorStream?.close(); throw HttpFailure(code, after) }
         val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
         runCatching { JSONObject(text) }.getOrElse { throw IOException("unexpected") }
     }
@@ -189,6 +211,8 @@ class AIClient(context: Context) : Ai {
         e is HttpFailure && (e.code == 401 || e.code == 403) -> "المفتاح غير صحيح أو لا يملك صلاحية"
         e is HttpFailure && e.code == 429 -> "انتهت الحصة المتاحة الآن، جرّب لاحقًا"
         e is HttpFailure && e.code == 402 -> "الرصيد غير كافٍ"
+        e is HttpFailure && e.code == 413 -> "النص أطول مما يقبله هذا المزوّد في خطتك: قلّل صفحات الاختبار، أو اربط Gemini"
+        e is HttpFailure && e.code in 500..599 -> "خادم المزوّد مشغول الآن، جرّب بعد قليل"
         e is HttpFailure -> "رفض المزوّد الطلب (${e.code})"
         e is IOException && e.message != "unexpected" -> "تعذّر الاتصال بالمزوّد: تحقق من الإنترنت"
         else -> "ردّ غير متوقع من المزوّد"

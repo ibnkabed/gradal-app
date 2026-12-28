@@ -18,12 +18,16 @@ struct GradalApp: App {
                 .environmentObject(store)
                 .environmentObject(ai)
                 .environment(\.layoutDirection, .rightToLeft)
+                #if DEBUG
+                .task { await LargeBookCheck.runIfAsked() }
+                #endif
         }
     }
 }
 
 /// Three tabs: the tests, the class lists, the settings (AI, school header, backup).
 struct RootView: View {
+    @EnvironmentObject private var store: Store
     @State private var tab = Demo.tab
 
     var body: some View {
@@ -34,6 +38,11 @@ struct RootView: View {
                 .tabItem { Label("الطلاب", systemImage: "person.3") }.tag(1)
             SettingsView()
                 .tabItem { Label("الإعدادات", systemImage: "gearshape") }.tag(2)
+        }
+        .alert("بياناتك", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+            Button("حسنًا") { store.notice = nil }
+        } message: {
+            Text(store.notice ?? "")
         }
     }
 }

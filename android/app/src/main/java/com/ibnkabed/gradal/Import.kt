@@ -370,7 +370,7 @@ object StudentsText {
         val text = runCatching { BookRules.fixArabic(BookText.allText(data)) }.getOrElse { throw StudentsImportError("تعذّر فتح ملف PDF") }
         val hint = if (className.isEmpty()) "" else "\nIf the list does not name its class, use: $className"
         if (ai.linked.any { it.id == "gemini" }) {
-            runCatching { fromJSON(ExamMaker.parseJSON(ai.gemini(data, "application/pdf", PROMPT + hint, "")), className) }.getOrNull()?.let { return it }
+            runCatching { fromJSON(ExamMaker.parseJSON(ai.gemini(listOf(data), "application/pdf", PROMPT + hint, "")), className) }.getOrNull()?.let { return it }
         }
         if (ai.linked.isNotEmpty() && text.length > 40) {
             runCatching { fromJSON(ExamMaker.parseJSON(ai.chat(listOf("system" to PROMPT + hint, "user" to text.take(60000)), true, emptySet(), 0.1).first), className) }.getOrNull()?.let { return it }

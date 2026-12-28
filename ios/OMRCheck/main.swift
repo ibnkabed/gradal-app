@@ -386,6 +386,26 @@ func examSelfTest() -> [String] {
     expect(BookRules.fixArabic(forward) == forward, "fixArabic kept a forward line")
     expect(BookRules.fixArabic("\u{FEFB}") == "\u{0644}\u{0627}", "fixArabic NFKC")
     expect(BookRules.tidy("a  \t b\n\n\n\nc  ") == "a b\n\nc", "tidy")
+
+    // reading a book page by page, on the same cases as android/app/src/androidTest/.../BookRulesTest.kt
+    let mixed = (0..<28).map { $0 == 25 ? String(repeating: "نص ", count: 700) : "\($0)" }
+    expect(BookRules.unreadPages(mixed) == (0..<28).filter { $0 != 25 }, "each page is judged by itself")
+    expect(BookRules.unreadPages([String(repeating: "نص ", count: 100)]).isEmpty, "a page with text is read")
+    expect(BookRules.pageList([20, 21, 22, 25, 27, 28]) == "20–22، 25، 27–28", "page numbers in runs")
+    expect(ExamMaker.splitPages("[[page]]\nأ\n[[page]]\n[[page]]\nج", count: 3) == ["أ", "", "ج"], "a transcription split by page")
+    expect(ExamMaker.splitPages("بلا علامات", count: 2) == nil, "a transcription without marks")
+    let longText = (0..<4000).map { "كلمة\($0)" }.joined(separator: " ")
+    for (language, cut) in [("ar", "مقتطفات"), ("en", "excerpts")] {
+        let r = PaperRequest(name: "n", subject: "", grade: "", language: language, classIds: [], bookId: "b", pageFrom: 1, pageTo: 9, mcq: 5, tf: 0, notes: "")
+        let writing = [["role": "user", "content": ExamMaker.userPrompt(r, text: longText, need: [.mcq: 5], avoid: [])]]
+        for messages in [writing, ExamMaker.reviewMessages(r, text: longText, items: [])] {
+            expect(ExamMaker.textLength(messages) == longText.unicodeScalars.count, "the text in a prompt is found (\(language))")
+            var rng = SplitMix64(seed: 1)
+            let short = ExamMaker.shorten(messages, to: 6000, using: &rng).last?["content"] ?? ""
+            expect(short.unicodeScalars.count < 7000 && short.contains(cut) && short.suffix(1500).contains("كلمة3"), "excerpts (\(language))")
+            expect(ExamMaker.shorten(messages, to: 100_000, using: &rng) == messages, "a short text is left alone")
+        }
+    }
     expect((try? BookRules.checkRange(from: 1, to: 30, pages: 100)) != nil, "checkRange 1-30")
     for (a, b) in [(0, 5), (5, 4), (90, 101)] {
         expect((try? BookRules.checkRange(from: a, to: b, pages: 100)) == nil, "checkRange \(a)-\(b) accepted")

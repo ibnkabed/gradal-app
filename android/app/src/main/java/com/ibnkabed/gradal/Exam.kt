@@ -1,5 +1,10 @@
 package com.ibnkabed.gradal
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
@@ -42,28 +47,61 @@ object BookRules {
         return text.replace(Regex("\\n{3,}"), "\n\n").replace(Regex("[ \\t]+"), " ").trim()
     }
 
-    fun isReadable(text: String, pages: Int) = text.codePointCount(0, text.length) >= MIN_CHARS_PER_PAGE * pages * 0.5
+    /** Under this a page holds nothing to ask about: a page number, a running title. */
+    const val EMPTY_PAGE = 40
+    /** Page images sent to Gemini in one call. */
+    const val IMAGES_PER_CALL = 10
+
+    /** Which of the pages (by index) have almost no text of their own: scanned, or drawn as shapes. Judged page by
+     *  page, because one full page would hide many empty ones in the whole range. */
+    fun unreadPages(pages: List<String>) = pages.indices.filter { tidy(pages[it]).length < MIN_CHARS_PER_PAGE }
+
+    /** Page numbers as the teacher reads them: «20–23، 27». */
+    fun pageList(pages: List<Int>): String {
+        val runs = mutableListOf<IntArray>()
+        for (p in pages.sorted()) if (runs.isNotEmpty() && runs.last()[1] == p - 1) runs.last()[1] = p else runs += intArrayOf(p, p)
+        return runs.joinToString("، ") { if (it[0] == it[1]) "${it[0]}" else "${it[0]}–${it[1]}" }
+    }
 }
 
-/** A book's pages for the question writer (PDFKit on the iPhone, PdfBox here). Pages are 1-based and inclusive. */
+/** A book's pages for the question writer (PDFKit on the iPhone). Pages are 1-based and inclusive. Nothing here
+ *  holds the book in memory: Android's own reader works from the file, and PdfBox keeps its parts in a temporary file. */
 object BookText {
-    fun pageCount(file: File) = runCatching { PDDocument.load(file).use { it.numberOfPages } }.getOrDefault(0)
+    private const val IMAGE_WIDTH = 1240f
+    private const val IMAGE_HEIGHT = 1754f
 
-    fun text(file: File, a: Int, b: Int): Pair<String, Boolean> = PDDocument.load(file).use { doc ->
-        BookRules.checkRange(a, b, doc.numberOfPages)
-        val text = BookRules.tidy(PDFTextStripper().apply { startPage = a; endPage = b }.getText(doc))
-        text to BookRules.isReadable(text, b - a + 1)
+    private fun <T> open(file: File, f: (PdfRenderer) -> T): T = synchronized(this) {
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use(f) }
     }
 
-    fun allText(data: ByteArray): String = PDDocument.load(data).use { PDFTextStripper().getText(it) }
+    fun pageCount(file: File): Int = open(file) { it.pageCount }
 
-    fun subset(file: File, a: Int, b: Int): ByteArray = PDDocument.load(file).use { doc ->
-        BookRules.checkRange(a, b, doc.numberOfPages)
-        PDDocument().use { out ->
-            for (i in (a - 1) until b) out.importPage(doc.getPage(i))
-            ByteArrayOutputStream().also { out.save(it) }.toByteArray()
+    /** The text of each of the pages a..b; empty for a page that has none, or a book PdfBox cannot read (then the
+     *  pages are read as images). */
+    fun pages(file: File, a: Int, b: Int): List<String> {
+        val none = List(b - a + 1) { "" }
+        return try {
+            PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                (a..b).map { p -> if (p > doc.numberOfPages) "" else PDFTextStripper().apply { startPage = p; endPage = p; sortByPosition = false }.getText(doc) }
+            }
+        } catch (e: Exception) { none } catch (e: OutOfMemoryError) { none }
+    }
+
+    /** The pages as JPEG images, for Gemini: a known small size, however heavy the pages are in the book. */
+    fun images(file: File, pages: List<Int>): List<ByteArray> = open(file) { pdf ->
+        pages.map { p ->
+            pdf.openPage(p - 1).use { page ->
+                val scale = minOf(IMAGE_WIDTH / page.width, IMAGE_HEIGHT / page.height)
+                val bmp = Bitmap.createBitmap(maxOf((page.width * scale).toInt(), 1), maxOf((page.height * scale).toInt(), 1), Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 80, it); bmp.recycle() }.toByteArray()
+            }
         }
     }
+
+    /** The text of a whole small file (a class list). */
+    fun allText(data: ByteArray): String = PDDocument.load(data).use { PDFTextStripper().getText(it) }
 }
 
 /** The question writer: prompts, parsing, checks and balance (ExamRules.swift), and the steps that talk to the providers (ExamMaker.swift). */
@@ -78,7 +116,14 @@ object ExamMaker {
     const val MIN_QUESTIONS = 5
     const val MAX_QUESTIONS = 60
     val sectionNames = mapOf("ar" to mapOf(Kind.MCQ to "اختيار من متعدد", Kind.TF to "صح أو خطأ"), "en" to mapOf(Kind.MCQ to "Multiple Choice", Kind.TF to "True or False"))
-    const val TRANSCRIBE_PROMPT = "Transcribe all the text of these pages faithfully, in their original language and reading order. Plain text only, no commentary."
+    const val PAGE_MARK = "[[page]]"
+    const val TRANSCRIBE_PROMPT = "Each image is one page of a book. Transcribe all the text of every page faithfully, in its original language " +
+        "and reading order, in the order of the images. Before each page write a line holding only $PAGE_MARK, even when the page has no text. " +
+        "Plain text only, no commentary."
+
+    /** The transcription of `count` page images, one text each; null when the marks do not match the pages. */
+    fun splitPages(reply: String, count: Int): List<String>? =
+        reply.split(PAGE_MARK).drop(1).map { it.trim() }.takeIf { it.size == count }
     private val banned = Regex("(all of the above|none of the above|جميع ما سبق|كل ما سبق|لا شيء مما سبق|جميع الإجابات)", RegexOption.IGNORE_CASE)
     @Volatile private var running = false
 
@@ -132,6 +177,41 @@ object ExamMaker {
         if (mistakes.isNotEmpty()) head += (if (ar) "\nأخطاء كُتبت من قبل، فإن تكرر أحدها فاكتبه بكلماته نفسها:\n"
             else "\nMistakes already described; when one comes again, use the same words:\n") + mistakes.take(60).joinToString("\n") { "- $it" }
         return head + (if (ar) "\n\nنص الصفحات:\n" else "\n\nThe pages:\n") + text
+    }
+
+    // a text longer than a provider takes
+
+    /** What comes before the pages' text in the prompts, and what tells the model that it reads excerpts. */
+    private const val CUT_AR = "(هذه مقتطفات من النص كله لطوله، فلا تعدّ غياب معلومة عنها خطأ)\n"
+    private const val CUT_EN = "(These are excerpts of a longer text; do not count a missing detail as a mistake.)\n"
+    private val textMarks = listOf("\n\nنص الصفحات:\n" to CUT_AR, "\n\nThe pages:\n" to CUT_EN, "\n\nالنص:\n" to CUT_AR, "\n\nThe text:\n" to CUT_EN)
+    const val SMALLEST_TEXT = 2500
+    private const val EXCERPT = 1500
+
+    private fun textStart(messages: List<Pair<String, String>>): Pair<Int, String>? {
+        val user = messages.lastOrNull()?.second ?: return null
+        return textMarks.firstNotNullOfOrNull { (m, cut) -> user.indexOf(m).takeIf { it >= 0 }?.let { it + m.length to cut } }
+    }
+
+    /** The length of the pages' text in a prompt; 0 when it carries none. */
+    fun textLength(messages: List<Pair<String, String>>) = textStart(messages)?.let { messages.last().second.length - it.first } ?: 0
+
+    /** The prompt with excerpts from the whole text, at most `limit` characters, for a provider that takes no more. */
+    fun shorten(messages: List<Pair<String, String>>, limit: Int, rng: Random = Random.Default): List<Pair<String, String>> {
+        val (start, cut) = textStart(messages) ?: return messages
+        val (role, user) = messages.last()
+        val text = user.substring(start)
+        if (text.length <= limit) return messages
+        return messages.dropLast(1) + (role to user.substring(0, start) + cut + excerpts(text, limit, rng))
+    }
+
+    /** Pieces taken evenly from the whole text, each at a random place of its share, so another call sees others. */
+    fun excerpts(text: String, limit: Int, rng: Random = Random.Default): String {
+        if (text.length <= limit) return text
+        val n = maxOf(limit / EXCERPT, 1)
+        val size = limit / n
+        val share = text.length / n
+        return (0 until n).joinToString("\n…\n") { i -> (i * share + rng.nextInt(share - size + 1)).let { text.substring(it, it + size) } }
     }
 
     fun reviewMessages(r: PaperRequest, text: String, items: List<Question>): List<Pair<String, String>> {
@@ -277,18 +357,21 @@ object ExamMaker {
     }
 
     /** Writes the questions (MCQ first, then true/false). Returns the questions and the providers that wrote or reviewed them. */
-    suspend fun write(request: PaperRequest, book: File, ai: Ai, progress: (String) -> Unit): Pair<List<Question>, List<String>> {
+    /** What was written, by whom, and what the teacher must know (pages that could not be read). */
+    class Written(val questions: List<Question>, val providers: List<String>, val note: String?)
+
+    suspend fun write(request: PaperRequest, store: Store, ai: Ai, progress: (String) -> Unit): Written {
         if (running) throw ExamError("اختبار آخر يُكتب الآن، انتظره")
         running = true
-        try { return run(normalized(request), book, ai, progress) }
+        try { return run(normalized(request), store, ai, progress) }
         catch (e: ExamError) { throw e } catch (e: AIError) { throw e }
         catch (e: Exception) { throw ExamError("خطأ غير متوقع أثناء كتابة الأسئلة") }
         finally { running = false }
     }
 
-    private suspend fun run(req: PaperRequest, book: File, ai: Ai, progress: (String) -> Unit): Pair<List<Question>, List<String>> {
+    private suspend fun run(req: PaperRequest, store: Store, ai: Ai, progress: (String) -> Unit): Written {
         progress("أقرأ صفحات الكتاب…")
-        val text = sourceText(req, book, ai, progress)
+        val (text, note) = sourceText(req, store, ai, progress)
         val want = mapOf(Kind.MCQ to req.mcq, Kind.TF to req.tf)
         fun missing(have: List<Question>) = Kind.entries.associateWith { k -> (want[k] ?: 0) - have.count { it.kind == k } }
         val used = mutableListOf<String>()
@@ -332,19 +415,36 @@ object ExamMaker {
         items = balance(items)
         if (missing(items).values.any { it != 0 }) progress("كُتب ${items.size} سؤالًا، أقل من المطلوب: أكمل الباقي يدويًا في المراجعة")
         progress("جاهز للمراجعة")
-        return items to used.toSet().sorted()
+        return Written(items, used.toSet().sorted(), note)
     }
 
-    private suspend fun sourceText(req: PaperRequest, book: File, ai: Ai, progress: (String) -> Unit): String {
-        val (read, readable) = withContext(Dispatchers.IO) { BookText.text(book, req.pageFrom, req.pageTo) }
-        var text = read
-        if (!readable) {
-            progress("صفحات الكتاب صور: يقرؤها Gemini…")
-            val pdf = withContext(Dispatchers.IO) { BookText.subset(book, req.pageFrom, req.pageTo) }
-            text = ai.gemini(pdf, "application/pdf", TRANSCRIBE_PROMPT, "هذا الكتاب صور لا نص فيها، ويقرؤه Gemini وحده: اربط Gemini من «الإعدادات».")
-            if (text.trim().length < 200) throw ExamError("لم يُستخرج نص كافٍ من هذه الصفحات")
+    /** The chosen pages' text; those without text of their own are read by Gemini, each once. The note names what is missing. */
+    private suspend fun sourceText(req: PaperRequest, store: Store, ai: Ai, progress: (String) -> Unit): Pair<String, String?> {
+        val file = store.bookFile(req.bookId)
+        val texts = withContext(Dispatchers.IO) { BookText.pages(file, req.pageFrom, req.pageTo) }.toMutableList()
+        val unread = BookRules.unreadPages(texts)
+        for (i in unread) store.pageText(req.bookId, req.pageFrom + i)?.let { texts[i] = it }
+        val todo = unread.filter { store.pageText(req.bookId, req.pageFrom + it) == null }
+        val left = todo.toMutableList()
+        var note: String? = null
+        try {
+            for (part in todo.chunked(BookRules.IMAGES_PER_CALL)) {
+                progress("يقرأ Gemini الصفحات المصوّرة: ${BookRules.pageList(part.map { req.pageFrom + it })}…")
+                val images = withContext(Dispatchers.IO) { BookText.images(file, part.map { req.pageFrom + it }) }
+                val reply = ai.gemini(images, "image/jpeg", TRANSCRIBE_PROMPT, "هذه الصفحات صور لا نص فيها، ويقرؤها Gemini وحده: اربط Gemini من «الإعدادات».")
+                val split = splitPages(reply, part.size)
+                if (split == null) texts[part.first()] = reply.replace(PAGE_MARK, "")
+                else part.forEachIndexed { k, i -> texts[i] = split[k]; store.savePageText(req.bookId, req.pageFrom + i, split[k]) }
+                left -= part.toSet()
+            }
+        } catch (e: AIError) {
+            // most of the pages are missing: no test from the little that is left
+            if (left.count { BookRules.tidy(texts[it]).length < BookRules.EMPTY_PAGE } * 2 > texts.size) throw e
+            note = "لم تدخل في هذه الأسئلة صفحات بلا نص مقروء: ${BookRules.pageList(left.map { req.pageFrom + it })}. " + e.message
         }
-        return text.take(MAX_TEXT)
+        val text = BookRules.tidy(texts.joinToString("\n")).take(MAX_TEXT)
+        if (text.length < (if (unread.isEmpty()) 60 else 200)) throw ExamError("لم يُستخرج نص كافٍ من هذه الصفحات")
+        return text to note
     }
 
     private suspend fun writeRound(req: PaperRequest, text: String, need: Map<Kind, Int>, have: List<Question>, ai: Ai, used: MutableList<String>): List<Question> {

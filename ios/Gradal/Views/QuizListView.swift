@@ -10,7 +10,7 @@ struct QuizListView: View {
         if let id = Demo.openQuiz { p.append(Demo.route(id)) }   // screenshot mode only
         return p
     }()
-    @State private var sheet: NewSheet? = Demo.screen == "new" ? .book : nil
+    @State private var sheet: NewSheet? = ["new", "book"].contains(Demo.screen) ? .book : nil
 
     private enum NewSheet: String, Identifiable {
         case new, book, manual

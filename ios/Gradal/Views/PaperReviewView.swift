@@ -30,6 +30,7 @@ struct PaperReviewView: View {
         let letters = lang == "ar" ? Grading.arabicLetters : Grading.letters
         let tfWords = lang == "ar" ? ["صح", "خطأ"] : ["True", "False"]
         return List {
+            if let note = p.wrappedValue.note { Text(note).font(.callout).foregroundColor(Theme.amber) }
             Section {
                 TextField("اسم الاختبار", text: p.request.name)
                 TextField("المادة", text: p.request.subject)

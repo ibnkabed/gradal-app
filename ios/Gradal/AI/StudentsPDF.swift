@@ -17,7 +17,7 @@ enum StudentsPDF {
         text = BookRules.fixArabic(text)
         let hint = className.isEmpty ? "" : "\nIf the list does not name its class, use: \(className)"
         if ai.linked.contains(where: { $0.id == "gemini" }) {
-            if let reply = try? await ai.geminiPDF(data, prompt: StudentsText.prompt + hint),
+            if let reply = try? await ai.gemini([data], mime: "application/pdf", prompt: StudentsText.prompt + hint, missing: ""),
                let classes = try? StudentsText.fromJSON(ExamMaker.parseJSON(reply), className: className) {
                 return classes
             }
