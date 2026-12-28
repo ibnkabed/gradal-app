@@ -1,10 +1,10 @@
-# Gradal (iPhone only) — design
+# Gradal for iPhone — design
 
 Gradal is one iPhone app that does everything: a teacher adds a textbook PDF (Arabic or English, any
 subject), the linked AI providers write the questions, the teacher reviews them, and the phone makes the
-question paper, the answer model, the answer-key sheet and a personalised bubble answer sheet for each
-student, prints them with AirPrint, scans the filled sheets with the camera, grades them and shares the
-grade book (xlsx). No computer, no account, no server: data stays on the phone (backup to Files/iCloud).
+question paper that the camera grades, the plain question paper, the answer model, the answer-key sheet and a
+personalised bubble answer sheet for each student, prints them with AirPrint, reads the filled papers with the
+camera, grades them and shares the reports (PDF, xlsx). No computer, no account, no server: data stays on the phone (backup to Files/iCloud).
 
 Swift 5.10, iOS 17, SwiftUI, XcodeGen (`ios/project.yml`), built unsigned on GitHub Actions
 (`.github/workflows/build-ipa.yml`). Python files in `reference/` are the reference each Swift part is a
@@ -39,6 +39,10 @@ enum AnswerSheetPDF {                        // UIKit
     /// One A4 page per person (or one blank page when `people` is empty); key: fill the right bubbles
     /// and print the key label in the name box. Port of reference/sheets.py page_shapes() + header.
     static func make(quiz: Quiz, people: [SheetPerson], settings: Settings, layout: SheetLayouts, key: Bool) -> Data
+}
+enum GradedPaperPDF {                        // CoreText only (also compiled into OMRCheck)
+    /// The question paper with a bubble at every option, and where the bubbles are; nil when it needs over four pages.
+    static func make(quiz: Quiz, paper: Paper, settings: Settings, layout: SheetLayouts, code: Int) -> (pdf: Data, sheet: PaperSheet)?
 }
 enum PaperPDF {                              // UIKit + WebKit
     /// The question paper (mark false) or the answer model (mark true), A4, paginated. Port of reference/paper.py.
@@ -108,6 +112,7 @@ enum Backup {
 `Store` (ObservableObject, `Application Support/Gradal/store.json` + `books/` + `scans/` + `prints/`) holds
 classes, students, quizzes, scans, orphans, papers, books, settings; computes `quiz.sheet` with
 `SheetGeometry` on every save; caches printable PDFs per quiz in `prints/<quizId>/`. Tabs: «الاختبارات»
-(list; new from a book; new with a ready key; drafts; quiz page: papers to print/share, scan, results,
-item analysis, record), «الطلاب» (import, paste, classes, archive, new year), «الإعدادات» (AI providers,
-school header, backup/restore, about).
+(drafts and tests; «+» for a new one, from a book in three steps or with a ready key; «صحّح الأوراق» below; a
+test's page in four parts: students, reports, skills, papers), «الطلاب» (whom to help first, classes, «+» to add,
+archive, new year), «الإعدادات» (a short list: AI providers, school header, backup, about). The colours and the
+shared pieces (cards, chips, pills, the bottom bar) are in `Views/Theme.swift` and `android/.../Theme.kt`.

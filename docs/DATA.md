@@ -27,6 +27,20 @@ and stores them in the quiz as `sheet` (`version` 4, `pitch`, `rtl`, `questionBu
 in millimetres on A4, `columns` with their boxes). The scanner reads the bubbles by choice index, so it is the same
 for both directions. The reader (`ios/Gradal/OMR/SheetReader.swift`) is a line-by-line port of `reference/omr.py`.
 
+## The question paper that grades itself
+
+`shared/paper-layout.json` holds its frame: the same markers, orientation mark and barcode as the answer sheet, with the
+text column (x 22–188 mm) between them. The student fills the bubble beside an option on the question paper itself.
+`ios/Gradal/Paper/GradedPaperPDF.swift` and `android/.../GradedPaper.kt` draw it, each in its phone's own font, so the
+places differ between phones and are **stored in the quiz**: `paperSheets`, at most four, the current one last. A saved
+quiz whose bubbles moved gets a new layout with a code of its own (never the quiz's code, which is the answer sheet's);
+copies printed before are still read at their places while they ask the same questions in the same order. The barcode's
+2-bit "version" field is the page (0–3), hence four pages at most; a longer test has no such paper.
+
+The paper names no student to the camera: the teacher picks him, then his pages are read in any order. A page counts when
+two frames agree; the paper is saved once every page of one layout is read. Its picture is the pages under each other in
+one JPEG.
+
 ## Records
 
 ```jsonc
@@ -39,13 +53,17 @@ for both directions. The reader (`ios/Gradal/OMR/SheetReader.swift`) is a line-b
   "questionCount": 20, "sheet": { ... }, "key": ["A", "C", ...], "points": [1, ...],
   "sections": [ { "name": "اختيار من متعدد", "from": 1, "to": 15 }, { "name": "صح أو خطأ", "from": 16, "to": 20 } ],
   "header": { "subject": "العلوم", "title": "...", "grade": "...", "extra": "المعلم: ..." }, "paperId": "...",
-  "skills": [ { "name": "جمع الكسور", "from": 1, "to": 5 } ] }   // a ready-key quiz only; optional
+  "skills": [ { "name": "جمع الكسور", "from": 1, "to": 5 } ],   // a ready-key quiz only; optional
+  "paperSheets": [ { "code": 5120, "version": 1, "pages": 2,    // the question paper's layouts; optional
+    "questions": [ { "page": 1, "bubbles": [[x, y], ...] } ] } ] }   // page from 1; 4 bubbles, or 2 for true / false
 // Scan. answers: "" blank, "BD" more than one (never earns). studentId resolved by gradalId, else null.
 { "id": "...", "quizId": "...", "studentId": "..." | null, "gradalId": "101", "answers": ["A", "", "BD"],
-  "earned": 12, "possible": 17, "scannedAt": "...", "edited": false, "hasImage": true }
+  "earned": 12, "possible": 17, "scannedAt": "...", "edited": false, "hasImage": true,
+  "paperCode": 5120 }   // graded on the question paper with this code; absent = an answer sheet
 // Paper. The questions written by the AI (or added by the teacher); a draft until approved (quizId set).
 { "id": "...", "createdAt": "...", "request": { "name", "subject", "grade", "language", "classIds", "bookId",
-  "pageFrom", "pageTo", "mcq", "tf", "notes" }, "questions": [ { "kind": "mcq", "text": "...", "options": [4], "answer": 0,
+  "pageFrom", "pageTo", "mcq", "tf", "notes",
+  "answerWay": "questions" | "sheet" | "both" /* optional: which papers come first */ }, "questions": [ { "kind": "mcq", "text": "...", "options": [4], "answer": 0,
     "skill": "جمع الكسور", "reasons": ["", "...", "...", "..."] },
   { "kind": "tf", "text": "...", "options": [], "answer": 0 } ], "providers": ["gemini"], "quizId": null }
 // Lesson. «الحصة القادمة» for one group; names no student. classId "" = all the test's classes.
@@ -77,6 +95,12 @@ A true/false question is answered with bubble A (صح / True) or B (خطأ / Fal
 One worksheet per class of the quiz (right to left): `ID`, `اسم الطالب`, `#`, `1` … `N`, one column per section
 (`=SUM()` over its questions), `المجموع` (`=C<r>`); one row per active student in list order, with the points
 earned on each question; a student with no scan keeps an empty row.
+
+## Grade reports
+
+`ios/Gradal/Record/GradeReports.swift` and `android/.../Reports.kt`: the total, the sections or every question, for the
+quiz's classes, as a PDF (A4, a class to a page; every question lies on its side) and as xlsx with plain numbers. A
+student with no paper shows no mark, never a zero.
 
 ## Class lists
 
