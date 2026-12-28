@@ -64,7 +64,7 @@
 
 يتبع التطبيق مظهر الآيفون تلقائيًا، فإذا كان الجوال على الوضع الداكن ظهر به. وتبقى أوراق الاختبار بيضاء للطباعة.
 
-| الاختبارات | نتائج اختبار | الطلاب | الذكاء الاصطناعي |
+| الاختبارات | نتائج اختبار | الطلاب | الإعدادات |
 | --- | --- | --- | --- |
 | <img src="docs/screenshots/dark/quizzes.png" width="160" alt="شاشة بالوضع الداكن"> | <img src="docs/screenshots/dark/detail.png" width="160" alt="شاشة بالوضع الداكن"> | <img src="docs/screenshots/dark/students.png" width="160" alt="شاشة بالوضع الداكن"> | <img src="docs/screenshots/dark/settings.png" width="160" alt="شاشة بالوضع الداكن"> |
 
