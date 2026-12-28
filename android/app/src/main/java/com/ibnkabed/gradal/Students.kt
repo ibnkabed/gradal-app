@@ -103,6 +103,9 @@ private fun AddStudentsScreen(app: AppState, close: () -> Unit) {
     var reading by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(adding, pasting) { if (!adding && !pasting) { focus.clearFocus(); keyboard?.hide() } }   // the keyboard leaves with the dialog
 
     fun run(action: () -> List<RosterSummary>) {
         try {

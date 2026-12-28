@@ -38,7 +38,7 @@ HEADER_BOX = [12.45, 17.0, 197.55, 33.0]      # x0, y0, x1, y1 of the school hea
 
 MARKER_SIZE = 7.0
 # The markers' outer edges are the header's left and right edges, and the bottom markers end as far from
-# the bottom edge as the header starts from the top one (owner, 2026-10-25).
+# the bottom edge as the header starts from the top one.
 FRAME_TOP = 43.0
 FRAME_LEFT, FRAME_RIGHT = HEADER_BOX[0] + MARKER_SIZE / 2, HEADER_BOX[2] - MARKER_SIZE / 2
 FRAME_BOTTOM = PAGE["heightMm"] - HEADER_BOX[1] - MARKER_SIZE / 2

@@ -2,11 +2,11 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// A scanned paper as its correction copy (owner, 2026-10-25): the straightened photo of the whole page, a green
+/// A scanned paper as its correction copy: the straightened photo of the whole page, a green
 /// ring on every accepted letter, a red ring on every marked letter that is not accepted (a wrong letter, or a
 /// second letter on one question), the points each question earned beside its row, and the score in the free space
 /// under the student-ID block. Everything is placed in page millimetres, as the photo was straightened to the page.
-/// One page per paper, so a quiz's papers make one PDF. The same file in Gradal and Gradal-Public.
+/// One page per paper, so a quiz's papers make one PDF.
 enum GradedPage {
     struct Question {
         var bubbles: [[Double]]   // [choice] -> [x, y] mm, choices A–D
@@ -29,7 +29,8 @@ enum GradedPage {
     /// whose first page alone carries the score.
     enum Place { case answerSheet, questionPaperFirst, questionPaperNext }
     static let paperScoreBox = CGRect(x: 86, y: 6, width: 38, height: 26)
-    static let paperPointsX = 194.3
+    /// Right of the frame's corner markers (191.3–197.3 mm), so a mark never lands on one.
+    static let paperPointsX = 201.0
 
     static let widthMm = 210.0, heightMm = 297.0
     static let letters = ["A", "B", "C", "D"]

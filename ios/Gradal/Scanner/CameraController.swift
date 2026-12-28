@@ -61,7 +61,7 @@ final class ScanGrids: @unchecked Sendable {
 /// A paper is accepted when two consecutive reads agree; then nothing more is accepted until the
 /// markers have been gone for 0.7 s or a different paper (quiz code or student ID) shows up.
 /// The answers come from the video frame; the review copy from a full-resolution still taken right then
-/// (owner, 2026-10-25: the 1080p frame was too blurred to check a paper by), or from the frame if the still
+/// (the 1080p frame was too blurred to check a paper by), or from the frame if the still
 /// does not show the same paper.
 /// With `paper` it grades question papers instead: the layout is paper-layout.json, the barcode's
 /// version is the page, and nothing is read without a target, which setTarget gives for one student at a time.

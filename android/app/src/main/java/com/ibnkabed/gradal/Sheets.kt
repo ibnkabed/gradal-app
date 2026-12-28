@@ -272,7 +272,8 @@ object GradedPage {
 
     /** Where the score and the points go: beside an answer sheet's bubbles, or in a question paper's margin, whose first page alone carries the score. */
     enum class Place { ANSWER_SHEET, PAPER_FIRST, PAPER_NEXT }
-    private const val PAPER_POINTS_X = 194.3
+    /** Right of the frame's corner markers (191.3–197.3 mm), so a mark never lands on one. */
+    private const val PAPER_POINTS_X = 201.0
 
     const val WIDTH_MM = 210.0
     const val HEIGHT_MM = 297.0

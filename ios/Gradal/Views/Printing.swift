@@ -15,7 +15,7 @@ enum Printing {
     }
 }
 
-/// A4 always (owner, 2026-10-25): left to itself AirPrint printed the A4 sheet on the printer's default paper
+/// A4 always: left to itself AirPrint printed the A4 sheet on the printer's default paper
 /// (Letter), which cut off the bottom ~27 mm with the two bottom corner markers, so the scanner never found the sheet.
 final class A4Paper: NSObject, UIPrintInteractionControllerDelegate {
     static let shared = A4Paper()

@@ -2,9 +2,9 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// The review copy of a scanned paper (owner, 2026-10-25): the whole page straightened at 8 px/mm with bilinear
+/// The review copy of a scanned paper: the whole page straightened at 8 px/mm with bilinear
 /// sampling, then its levels stretched so the paper is white and the ink black. Only for showing and printing;
-/// the reader (SheetReader, a port of pc/omr.py) never looks at it. The same file in Gradal and Gradal-Public.
+/// the reader (SheetReader, a port of pc/omr.py) never looks at it.
 enum ReviewImage {
     static let pxPerMm = 8.0
 
