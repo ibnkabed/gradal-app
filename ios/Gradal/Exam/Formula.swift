@@ -5,10 +5,13 @@ import Foundation
 /// commas. The arrow ← stays outside: it is written between items read from the right. Only what is drawn passes through
 /// here; the stored text never changes. The Swift and Kotlin versions hold the same patterns and the same cases.
 enum Formula {
-    private static let piece = try! NSRegularExpression(pattern: #"(?:[(\[⟨\{](?=[^()\[\]⟨⟩\{\}]*[,،;]|[\[(])(?:[^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]|[(\[⟨\{][^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]*[)\]⟩\}])*[)\]⟩\}]|\|[^|\n\u0600-\u06ff←]*;[^|\n\u0600-\u06ff←]*\||[A-Za-z0-9½⅓⅔¼¾⅕-⅞√∛∜∫∑Σπσα∠~ℓ(\[|]|[²³¹⁰⁴-⁹₀-₉]+(?=[A-Za-z√])|[\-−+](?=[A-Za-z0-9(√]))(?:[(\[⟨\{](?=[^()\[\]⟨⟩\{\}]*[,،;]|[\[(])(?:[^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]|[(\[⟨\{][^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]*[)\]⟩\}])*[)\]⟩\}]|\|[^|\n\u0600-\u06ff←]*;[^|\n\u0600-\u06ff←]*\||[A-Za-z0-9√∛∜∫∑Σ∞πθλµμσαΩΔ∠∘≅∥→⇌~ℓ′`_)\]−+\-*×÷·=<>≤≥≠^°%/ ²³¹⁰⁴-⁹⁻⁺ⁿ₀-₉₋ₓᵢᵣᴬ½⅓⅔¼¾⅕-⅞\u200e]+|[(\[|]|(?<=[0-9])[.,:](?=[0-9]))*"#)
-    private static let signs = #"[\-−+*×÷=<>≤≥≠^√∛∜∫∑Σ∠∘≅∥→⇌′`_/|⁺⁻ⁿ½⅓⅔¼¾⅕-⅞⟨\{]|[(\[].*[,،;]"#
+    private static let piece = try! NSRegularExpression(pattern: #"[⁻⁺][²³¹⁰⁴-⁹]+|(?:[(\[⟨\{](?=[^()\[\]⟨⟩\{\}]*[,،;]|[\[(])(?:[^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]|[(\[⟨\{][^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]*[)\]⟩\}])*[)\]⟩\}]|\|[^|\n\u0600-\u06ff←]*;[^|\n\u0600-\u06ff←]*\||[A-Za-z0-9½⅓⅔¼¾⅕-⅞√∛∜∫∑Σπσα∠~ℓ(\[|]|[²³¹⁰⁴-⁹₀-₉]+(?=[A-Za-z√])|[\-−+](?=[A-Za-z0-9(√]))(?:[(\[⟨\{](?=[^()\[\]⟨⟩\{\}]*[,،;]|[\[(])(?:[^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]|[(\[⟨\{][^()\[\]⟨⟩\{\}\n\u0600-\u060b\u060d-\u06ff←]*[)\]⟩\}])*[)\]⟩\}]|\|[^|\n\u0600-\u06ff←]*;[^|\n\u0600-\u06ff←]*\||[A-Za-z0-9√∛∜∫∑Σ∞πθλµμσαΩΔ∠∘≅∥→⇌~ℓ′`_)\]−+\-*×÷·=<>≤≥≠^°%/ ²³¹⁰⁴-⁹⁻⁺ⁿ₀-₉₋ₓᵢᵣᴬ½⅓⅔¼¾⅕-⅞\u200e]+|[(\[|]|(?<=[0-9])[.,:](?=[0-9]))*"#)
+    private static let signs = #"[\-−+*×÷=<>≤≥≠^√∛∜∫∑Σ∠∘≅∥→⇌′`_/|⁺⁻ⁿ½⅓⅔¼¾⅕-⅞⟨\{]|°[CFK]|[(\[].*[,،;]"#
     private static let lead = #"^(?:[ =<>≤≥≠+×÷*·^/→⇌]|[\-−]\s)+"#
     private static let trail = #"[ =<>≤≥≠+\-−*×÷·^/→⇌]+$"#
+    private static let letter = #"(?:^|[^\u0621-\u064a])[\u0621-\u064a][²³¹⁰⁴-⁹]*$"#
+    /// inside an equation read from the right, a number keeps its own sign, root, fraction and power
+    private static let signed = try! NSRegularExpression(pattern: #"([=<>≤≥≠×÷*·(] ?)([\-−+](?:[0-9]*√[0-9]+|[0-9]+[½⅓⅔¼¾⅕-⅞]|[0-9]+[⁻⁺][²³¹⁰⁴-⁹]+|[0-9]+(?:[.,][0-9]+)?))(?![0-9]*[\u0621-\u064a])|([0-9]*√[0-9]+|[0-9]+[½⅓⅔¼¾⅕-⅞]|[0-9]+[⁻⁺][²³¹⁰⁴-⁹]+)"#)
     private static let start = "\u{2066}", end = "\u{2069}", rightToLeft = "\u{200F}"
 
     /// The text as it is drawn, line by line: Arabic with its formulas kept whole, or a line with no Arabic read from the left.
@@ -28,13 +31,32 @@ enum Formula {
             // 10 + 2م stays as written: its last number belongs to the Arabic letter
             let arabic = !has("[A-Za-z]", run) && has("[0-9]$", run) && has(#"^[\u0621-\u064a]"#, next)
             out += String(text[at..<r.lowerBound])
-            out += arabic ? run : wrap(run)
+            let before = String(text[..<r.lowerBound]), after = String(text[r.upperBound...])
+            // ⁻¹ is the power of an Arabic letter, س⁻¹
+            out += arabic ? numbers(run, trimmed(before)) : "⁻⁺".contains(run.first!) ? start + run + end : wrap(run, before, after)
             at = r.upperBound
         }
         return out + String(text[at...])
     }
 
-    private static func wrap(_ run: String) -> String {
+    /// A run of numbers in an equation with Arabic letters is read from the right with it: taken out of س + 5 = 6, 5 = 6 would
+    /// read as س + 6 = 5. After an equals sign, س = 12 − 5, the run is a whole of its own.
+    private static func isRightToLeft(_ f: String, _ before: String, _ after: String) -> Bool {
+        if has("[A-Za-z]", f) { return false }
+        let relation = has("[=<>≤≥≠]", f)
+        return [before.last, after.first].contains { e in e.map { "+-−×÷*·/^".contains($0) || relation && "=<>≤≥≠".contains($0) } ?? false }
+            || relation && has(letter, before) && "+-−".contains(f.first!)
+    }
+
+    private static func numbers(_ f: String, _ before: String) -> String {
+        let edge = before.last.map { "=<>≤≥≠×÷*·(".contains($0) ? String($0) : "" } ?? "", s = edge + f
+        let out = signed.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s), withTemplate: "$1\(start)$2$3\(end)")
+        return String(out.dropFirst(edge.count))
+    }
+
+    private static func trimmed(_ s: String) -> String { Pattern.replace(" +$", in: s, with: "") }
+
+    private static func wrap(_ run: String, _ before: String, _ after: String) -> String {
         var open: [String.Index] = [], cut: String.Index?
         for i in run.indices {
             if "([".contains(run[i]) { open.append(i) } else if ")]".contains(run[i]) {
@@ -43,11 +65,15 @@ enum Formula {
             }
         }
         if let c = [cut, open.first].compactMap({ $0 }).min() {       // a bracket whose partner is outside stays outside
-            return wrap(String(run[..<c])) + String(run[c]) + wrap(String(run[run.index(after: c)...]))
+            let next = run.index(after: c)
+            let head = wrap(String(run[..<c]), before, "\(run[c...])\(after)")
+            return "\(head)\(run[c])" + wrap(String(run[next...]), "\(before)\(run[..<next])", after)
         }
         let f = Pattern.replace(lead, in: Pattern.replace(trail, in: run, with: ""), with: "")
-        guard has("[A-Za-z0-9½⅓⅔¼¾⅕-⅞]", f), has(signs, f), let r = run.range(of: f) else { return run }
-        return "\(run[..<r.lowerBound])\(start)\(f)\(end)\(run[r.upperBound...])"
+        guard has("[A-Za-z0-9½⅓⅔¼¾⅕-⅞²³¹⁰⁴-⁹]", f), has(signs, f), let r = run.range(of: f) else { return run }
+        let left = trimmed("\(before)\(run[..<r.lowerBound])"), right = Pattern.replace("^ +", in: "\(run[r.upperBound...])\(after)", with: "")
+        let drawn = isRightToLeft(f, left, right) ? numbers(f, left) : "\(start)\(f)\(end)"
+        return "\(run[..<r.lowerBound])\(drawn)\(run[r.upperBound...])"
     }
 
     private static func has(_ pattern: String, _ s: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
