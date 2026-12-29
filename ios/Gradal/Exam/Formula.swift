@@ -17,7 +17,8 @@ enum Formula {
     /// The text as it is drawn, line by line: Arabic with its formulas kept whole, or a line with no Arabic read from the left.
     static func shown(_ text: String) -> String {
         text.components(separatedBy: "\n").map { line in
-            if line.trimmingCharacters(in: .whitespaces).isEmpty { return line }
+            // Arabic words alone need no mark
+            if line.trimmingCharacters(in: .whitespaces).isEmpty || has(#"^[\u0621-\u064a][\u0621-\u0652\u0670-\u06d3 ،؛؟.:!«»-]+$"#, line) { return line }
             // a question's own number, 1., keeps the paper's direction
             return has(#"[\u0600-\u06ff]|^[0-9]+\.$"#, line) ? rightToLeft + isolate(line) : start + line + end
         }.joined(separator: "\n")

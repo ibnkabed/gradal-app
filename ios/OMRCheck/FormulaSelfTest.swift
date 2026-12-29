@@ -38,6 +38,7 @@ func formulaSelfTest() -> [String] {
     let cut = (text as NSString).range(of: "⇌").location, end = (text as NSString).range(of: "\n").location
     let rows = Formula.rows(text, [0..<(cut - 1), cut..<end, (end + 1)..<(end + 3), (end + 4)..<(end + 5)]).map(marked)
     if rows != ["\u{200F}وفق ⟦N₂ + 3H₂⟧", "\u{200F}⟦⇌ 2NH₃⟧ عند", "⟦−5⟧", "\u{200F}س"] { failures.append("formula rows: \(rows)") }
+    if Formula.shown("صنع الغذاء") != "صنع الغذاء" || marked(Formula.shown("يزيد NH₄⁺")) != "\u{200F}يزيد ⟦NH₄⁺⟧" { failures.append("formula: words alone") }
     if !Formula.alone("(−1, 5)") || Formula.alone("س = 5") || Formula.alone("") { failures.append("formula alone") }
     return failures
 }

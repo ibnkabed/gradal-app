@@ -9,6 +9,8 @@ object Formula {
     private val signs = Regex("""[\-−+*×÷=<>≤≥≠^√∛∜∫∑Σ∠∘≅∥→⇌′`_/|⁺⁻ⁿ½⅓⅔¼¾⅕-⅞⟨\{]|°[CFK]|[(\[].*[,،;]""")
     private val lead = Regex("""^(?:[ =<>≤≥≠+×÷*·^/→⇌]|[\-−]\s)+""")
     private val trail = Regex("""[ =<>≤≥≠+\-−*×÷·^/→⇌]+$""")
+    /** Arabic words alone need no mark */
+    private val words = Regex("""^[\u0621-\u064a][\u0621-\u0652\u0670-\u06d3 ،؛؟.:!«»-]+$""")
     private val word = Regex("[A-Za-z0-9½⅓⅔¼¾⅕-⅞²³¹⁰⁴-⁹]")
     private val latin = Regex("[A-Za-z]")
     private val relation = Regex("[=<>≤≥≠]")
@@ -23,7 +25,7 @@ object Formula {
 
     /** The text as it is drawn, line by line: Arabic with its formulas kept whole, or a line with no Arabic read from the left. */
     fun shown(text: String): String = text.split("\n").joinToString("\n") {
-        if (it.isBlank()) it else if (arabic.containsMatchIn(it) || number.matches(it)) RIGHT_TO_LEFT + isolate(it) else "$START$it$END"
+        if (it.isBlank() || words.matches(it)) it else if (arabic.containsMatchIn(it) || number.matches(it)) RIGHT_TO_LEFT + isolate(it) else "$START$it$END"
     }
 
     fun isolate(text: String): String = piece.replace(text) { m ->

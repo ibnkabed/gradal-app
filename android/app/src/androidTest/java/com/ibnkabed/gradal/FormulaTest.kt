@@ -39,6 +39,11 @@ class FormulaTest {
             "8(2√3 + ط)" to "8(⟦2√3⟧ + ط)",
             "س²/س³ + سⁿ⁻¹/سⁿ" to "س²/س³ + سⁿ⟦⁻¹⟧/سⁿ").forEach { (text, want) -> assertEquals(want, marked(Formula.isolate(text))) }
 
+    @Test fun wordsAloneStayAsTheyAre() {
+        assertEquals("صنع الغذاء", Formula.shown("صنع الغذاء"))
+        assertEquals("\u200Fيزيد ⟦NH₄⁺⟧", marked(Formula.shown("يزيد NH₄⁺")))
+    }
+
     @Test fun brokenLines() {
         val text = "وفق N₂ + 3H₂ ⇌ 2NH₃ عند\n−5\nس"
         val cut = text.indexOf('⇌'); val end = text.indexOf('\n')
