@@ -133,12 +133,25 @@ enum ExamMaker {
 
     private static let banned = #"(all of the above|none of the above|جميع ما سبق|كل ما سبق|لا شيء مما سبق|جميع الإجابات)"#
 
+    private static let outline = #"(وفق|حسب)[ًا]*\s+ل?(ل|ال)?(فهرس|جدول\s+المحتويات|محتويات\s+(الكتاب|الوحدة|الفصل))|(ورد|جاء|ذكر|يظهر|المذكور|الوارد)\S*\s+في\s+(ال)?فهرس"#
+        + #"|(عنوان|موضوع)\s+(هذا\s+|هذه\s+)?(الدرس|الوحدة|الفصل|الباب)(?!\w|\s+(الوطنية|العربية|الإسلامية))"#
+        + #"|(الدرس|الوحدة|الفصل|الباب)\s+(الأولى?|الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?|\d+)(?!\w)\s+((في|من)\s+(الدرس|الوحدة|الفصل|الباب|الكتاب|المقرر|المنهج|الجزء)|[يت]تناول|عنوان|بعنوان)"#
+        + #"|(اسم|[يت]تناول(ه|ها)?|[يت]تحدث\s+(عنه|عنها))\s+(الدرس|الوحدة|الفصل|الباب)\s+(الأولى?|الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?|\d+)(?!\w)"#
+        + #"|عدد\s+(دروس|وحدات|فصول|أبواب)\s+(هذا\s+|هذه\s+)?(الكتاب|الوحدة|الفصل|الباب|المقرر|المنهج)(?!\w)|كم\s+درس[ًا]*\s|في\s+أي\s+(درس|صفحة)(?!\w)"#
+        + #"|\b(according\s+to|per|listed\s+in|shown\s+in)\s+the\s+table\s+of\s+contents\b|\b(title|topic)\s+of\s+(the\s+|this\s+)?((first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+)?(unit|lesson|chapter)\b"#
+        + #"|\bname\s+of\s+(the\s+)?((first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(unit|lesson|chapter)|(unit|lesson|chapter)\s+\d+)\b|\bwhich\s+(lesson|chapter|page)\b|\bhow\s+many\s+(lessons|chapters)\b"#
+
+    /// Whether a stem asks about the book's outline (its contents page, the names or order of its units), not its subject.
+    static func asksOutline(_ text: String) -> Bool {
+        Pattern.firstMatch(outline, in: text, options: [.caseInsensitive]) != nil
+    }
+
     // MARK: prompts
 
     static func systemPrompt(_ language: String) -> String {
         if language == "ar" {
             return "أنت معلم سعودي خبير يكتب أسئلة اختبار مدرسي من صفحات الكتاب المعطاة فقط، بالعربية الفصحى السليمة. "
-                + "القواعد: كل سؤال يُجاب من النص وحده؛ لا تكرار في المعنى؛ عبارة السؤال قصيرة وواضحة (لا تتجاوز 150 حرفًا)؛ "
+                + "القواعد: كل سؤال يُجاب من النص وحده؛ اسأل عن المادة العلمية نفسها لا عن الكتاب: لا تسأل عن الفهرس ولا عن أسماء الوحدات والفصول والدروس أو موضوعاتها أو ترتيبها أو عددها، ولا عن الغلاف أو المؤلفين أو قائمة الأهداف، وتجاهل هذه الأجزاء إن وردت في النص؛ لا تكرار في المعنى؛ عبارة السؤال قصيرة وواضحة (لا تتجاوز 150 حرفًا)؛ "
                 + "في الاختيار من متعدد أربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح، ولا «جميع ما سبق» ولا «لا شيء مما سبق»؛ "
                 + "في الصح والخطأ عبارة واحدة صحيحة تمامًا أو خاطئة تمامًا بحسب النص، بلا نفي مزدوج؛ "
                 + "لكل سؤال skill: اسم قصير للمهارة التي يقيسها (كلمتان إلى خمس)، ومهارات الاختبار كله من 3 إلى 6 تتكرر بالكلمات نفسها حرفيًا؛ "
@@ -150,7 +163,7 @@ enum ExamMaker {
                 + "وعناصر why بترتيب البدائل."
         }
         return "You are an experienced school teacher writing a classroom test only from the given textbook pages, in "
-            + "clear correct English. Rules: every question is answerable from the text alone; no two questions test the same "
+            + "clear correct English. Rules: every question is answerable from the text alone; ask about the subject itself, never about the book: nothing on the table of contents, the names, topics, order or number of units, chapters and lessons, the cover, the authors or the list of objectives, and ignore those parts of the text; no two questions test the same "
             + "point; stems are short and clear (max 150 characters); multiple choice has four different, plausible, short "
             + "options with exactly one correct, never 'all/none of the above'; true/false statements are fully true or "
             + "fully false according to the text, no double negatives; every question has a skill: a short name (two to five "
@@ -253,9 +266,9 @@ enum ExamMaker {
         let ar = request.language == "ar"
         let system = ar
             ? "أنت مراجع أسئلة دقيق. افحص كل سؤال على النص: هل الإجابة المعلّمة صحيحة يقينًا من النص؟ هل يوجد بديل آخر صحيح أيضًا؟ "
-                + #"هل اللغة سليمة والسؤال واضح؟ أعد JSON فقط: {"bad":[{"n":رقم,"why":"السبب"}]} ولا تذكر السليم."#
+                + #"هل اللغة سليمة والسؤال واضح؟ هل يسأل عن المادة العلمية نفسها لا عن فهرس الكتاب أو أسماء وحداته ودروسه؟ أعد JSON فقط: {"bad":[{"n":رقم,"why":"السبب"}]} ولا تذكر السليم."#
             : "You are a strict question reviewer. Check each question against the text: is the marked answer certainly "
-                + "correct from the text? Is another option also correct? Is the language correct and the stem clear? Return JSON "
+                + "correct from the text? Is another option also correct? Is the language correct and the stem clear? Does it ask about the subject itself, not about the table of contents or the names of units and lessons? Return JSON "
                 + #"only: {"bad":[{"n":number,"why":"reason"}]} listing only the faulty ones."#
         let user = (ar ? "الأسئلة:\n" : "Questions:\n") + shownJSON(items)
             + (ar ? "\n\nالنص:\n" : "\n\nThe text:\n") + text
@@ -378,7 +391,7 @@ enum ExamMaker {
         let kindText = pyString(d["type"]).lowercased()
         let text = squash(pyString(d["text"]))
         let length = text.unicodeScalars.count
-        guard let kind = Question.Kind(rawValue: kindText), length >= 5, length <= 220 else { return nil }
+        guard let kind = Question.Kind(rawValue: kindText), length >= 5, length <= 220, !asksOutline(text) else { return nil }
 
         if kind == .tf {
             var value: Bool?

@@ -33,6 +33,16 @@ class SkillRulesTest {
         assertTrue(Quiz.from(JSONObject("""{"id":"1","key":["A","B"]}""")).skills.isEmpty())
     }
 
+    @Test fun questionsAboutTheOutlineAreRefused() {
+        for (t in listOf("ما هو موضوع الدرس الثاني في الفصل الثاني وفق الفهرس؟", "ما عنوان الوحدة الأولى؟", "ما اسم الوحدة الثالثة؟", "كم عدد دروس هذه الوحدة؟",
+            "وفقًا للفهرس، ماذا يأتي بعد الخلية؟", "في أي درس نتعلم انقسام الخلايا؟", "What is the title of the second lesson?", "Which chapter is about cells?"))
+            assertNull(t, cleaned(base.replace("ما عاصمة المملكة العربية السعودية؟", t) + "}"))
+        for (t in listOf("ما وحدة قياس القوة؟", "ما اسم الوحدة البنائية للبروتين؟", "في أي فصل تتساقط أوراق الأشجار؟", "ما الدرس المستفاد من القصة؟",
+            "ما وظيفة الفهرس في قاعدة البيانات؟", "كم عدد فصول السنة؟", "What is the name of the unit of force?"))
+            assertNotNull(t, cleaned(base.replace("ما عاصمة المملكة العربية السعودية؟", t) + "}"))
+        assertNull(cleaned("""{"type":"tf","text":"يتناول الدرس الثاني الوراثة","answer":true}"""))
+    }
+
     @Test fun reasonsMoveWithTheirOptions() {
         for (seed in 1..40) {
             val qs = (0 until 9).map { i -> Question(kind = Kind.MCQ, text = "سؤال $i", options = listOf("a", "b", "c", "d"), answer = i % 4, skill = "s",

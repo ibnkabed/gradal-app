@@ -318,6 +318,15 @@ func examSelfTest() -> [String] {
     for (json, what) in rejected {
         expect(cleaned(json) == nil, "clean accepted: \(what)")
     }
+    func stem(_ text: String) -> String { #"{"type":"mcq","text":""# + text + #"","options":"# + four + #","answer":0}"# }
+    for t in ["ما هو موضوع الدرس الثاني في الفصل الثاني وفق الفهرس؟", "ما عنوان الوحدة الأولى؟", "ما اسم الوحدة الثالثة؟", "كم عدد دروس هذه الوحدة؟",
+              "وفقًا للفهرس، ماذا يأتي بعد الخلية؟", "في أي درس نتعلم انقسام الخلايا؟", "What is the title of the second lesson?", "Which chapter is about cells?"] {
+        expect(cleaned(stem(t)) == nil, "clean accepted a question about the book's outline: \(t)")
+    }
+    for t in ["ما وحدة قياس القوة؟", "ما اسم الوحدة البنائية للبروتين؟", "في أي فصل تتساقط أوراق الأشجار؟", "ما الدرس المستفاد من القصة؟",
+              "ما وظيفة الفهرس في قاعدة البيانات؟", "كم عدد فصول السنة؟", "What is the name of the unit of force?"] {
+        expect(cleaned(stem(t)) != nil, "clean refused a good question: \(t)")
+    }
     let tfCases: [(String, Int)] = [(#""صح""#, 0), (#""خطأ""#, 1), (#"" True ""#, 0), (#""f""#, 1), ("true", 0), ("false", 1)]
     for (answer, want) in tfCases {
         let q = cleaned(tf(answer))
