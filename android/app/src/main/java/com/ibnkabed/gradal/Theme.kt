@@ -27,6 +27,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,6 +171,10 @@ fun <T> LazyListScope.cardRows(list: List<T>, key: (T) -> Any, row: @Composable 
     val top = if (i == 0) 16.dp else 0.dp; val end = if (i == list.size - 1) 16.dp else 0.dp
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, end, end)).background(palette.card)) { if (i > 0) CardLine(); row(x) }
 }
+
+/** The style of a field that may hold a formula alone: written and read from the left, kept at the right edge. */
+@Composable
+fun formulaStyle(text: String) = LocalTextStyle.current.let { if (Formula.alone(text)) it.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Right) else it }
 
 /** A text field on a card. */
 @Composable

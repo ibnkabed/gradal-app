@@ -54,7 +54,7 @@ struct NextLessonView: View {
                         LessonView(quizId: quiz.id, classId: classId, group: g)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(g.mistake.isEmpty ? g.skill : g.mistake).font(.headline)
+                            Text(Formula.shown(g.mistake.isEmpty ? g.skill : g.mistake)).font(.headline)
                             HStack(spacing: 8) {
                                 Text(countWord(g.students.count, studentsForms) + " · " + countWord(g.questions, questionsForms))
                                 if g.early { Text("مؤشر أولي").foregroundColor(.orange) }
@@ -108,8 +108,8 @@ struct LessonView: View {
     private func content(_ quiz: Quiz) -> some View {
         List {
             Section {
-                if !group.skill.isEmpty { LabeledContent("المهارة", value: group.skill) }
-                if !group.mistake.isEmpty { LabeledContent("الخطأ المتكرر", value: group.mistake) }
+                if !group.skill.isEmpty { LabeledContent("المهارة", value: Formula.shown(group.skill)) }
+                if !group.mistake.isEmpty { LabeledContent("الخطأ المتكرر", value: Formula.shown(group.mistake)) }
                 DisclosureGroup("المجموعة: \(countWord(group.students.count, studentsForms))") {
                     ForEach(group.students) { Text($0.name) }
                 }
@@ -144,6 +144,11 @@ struct LessonView: View {
         .onChange(of: phase) { _, now in if now != .active { keep() } }
     }
 
+    private func shared(_ l: Lesson, _ quiz: Quiz) -> String {
+        let text = LessonRules.text(l, language: quiz.language, teacher: teacher)
+        return quiz.isArabic ? Formula.shown(text) : text
+    }
+
     @ViewBuilder
     private func editor(_ l: Binding<Lesson>, _ quiz: Quiz) -> some View {
         let letters = quiz.isArabic ? Grading.arabicLetters : Grading.letters
@@ -155,6 +160,7 @@ struct LessonView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("التمرين \(i + 1)", text: l.exercises[i].text, axis: .vertical)
                     TextField("الإجابة", text: l.exercises[i].answer, axis: .vertical)
+                        .modifier(FormulaField(text: l.wrappedValue.exercises[i].answer))
                         .font(.callout)
                         .foregroundColor(.secondary)
                 }
@@ -174,7 +180,7 @@ struct LessonView: View {
                             }
                             .buttonStyle(.borderless)
                             Text(letters[min(k, 3)] + ")")
-                            TextField("البديل", text: $q.options[k])
+                            TextField("البديل", text: $q.options[k]).modifier(FormulaField(text: q.options[k]))
                         }
                     }
                 }
@@ -199,7 +205,7 @@ struct LessonView: View {
                 Label("مشاركة PDF", systemImage: "square.and.arrow.up")
             }
             .disabled(making)
-            ShareLink(item: LessonRules.text(l.wrappedValue, language: quiz.language, teacher: teacher)) {
+            ShareLink(item: shared(l.wrappedValue, quiz)) {
                 Label("مشاركة النص", systemImage: "text.bubble")
             }
         } footer: {

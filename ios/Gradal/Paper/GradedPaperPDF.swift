@@ -60,14 +60,17 @@ enum GradedPaperPDF {
         out.ascent = Double(CTFontGetAscent(font)) / Double(k)
         out.descent = Double(CTFontGetDescent(font)) / Double(k)
         var start = 0
+        var ranges: [Range<Int>] = []
         while start < string.length {
             let n = max(1, CTTypesetterSuggestLineBreak(setter, start, width * Double(k)))
             // without the space the line breaks at, so the words start exactly at the edge
             var shown = n
             while shown > 1, let c = Unicode.Scalar((text as NSString).character(at: start + shown - 1)), CharacterSet.whitespacesAndNewlines.contains(c) { shown -= 1 }
-            out.lines.append(CTTypesetterCreateLine(setter, CFRange(location: start, length: shown)))
+            if rtl { ranges.append(start..<(start + shown)) } else { out.lines.append(CTTypesetterCreateLine(setter, CFRange(location: start, length: shown))) }
             start += n
         }
+        // broken on the text itself, so the bubbles stay where they are; then each line with its formulas read from the left
+        if rtl { out.lines = Formula.rows(text, ranges).map { CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: attributes) as CFAttributedString) } }
         return out
     }
 

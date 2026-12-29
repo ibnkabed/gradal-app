@@ -160,7 +160,7 @@ struct PaperReviewView: View {
                         }
                         .buttonStyle(.borderless)
                         Text(letters[k] + ")")
-                        TextField("البديل", text: optionBinding(q, k))
+                        TextField("البديل", text: optionBinding(q, k)).modifier(FormulaField(text: optionBinding(q, k).wrappedValue))
                     }
                     if q.wrappedValue.answer != k {
                         TextField("لماذا قد يختاره الطالب؟ (اختياري)", text: reasonBinding(q, k), axis: .vertical)

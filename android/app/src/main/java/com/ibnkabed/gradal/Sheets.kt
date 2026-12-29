@@ -409,6 +409,9 @@ table.head.ar td.min { text-align: center; width: 23% }
 
     fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#x27;")
 
+    /** Text of an Arabic paper with its formulas read from the left. */
+    private fun drawn(s: String, ar: Boolean) = escape(if (ar) Formula.shown(s) else s)
+
     private fun img(logo: ByteArray?) = logo?.let { "<img src=\"data:image/png;base64,${android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)}\" alt=\"\">" } ?: ""
 
     fun header(settings: Settings, quiz: Quiz, logo: ByteArray?): String {
@@ -422,7 +425,7 @@ table.head.ar td.min { text-align: center; width: 23% }
                 if (i == 0) rows.append("<td class=\"logo\" rowspan=\"4\">${img(logo)}</td>")
                 rows.append("<td class=\"min\">${escape(ministry.getOrElse(i) { "" })}</td></tr>")
             }
-            return "<table class=\"head ar\">$rows</table><div class=\"title\">${escape(quiz.name)}</div>"
+            return "<table class=\"head ar\">$rows</table><div class=\"title\">${drawn(quiz.name, true)}</div>"
         }
         val right = settings.lines.take(4).mapIndexed { i, t -> if (i == 0) "<b>${escape(t)}</b>" else escape(t) }.joinToString("<br>")
         val left = quiz.header.lines.take(4).mapIndexed { i, t -> if (i == 0) "<b>${escape(t)}</b>" else escape(t) }.joinToString("<br>")
@@ -435,7 +438,7 @@ table.head.ar td.min { text-align: center; width: 23% }
         val tf = if (ar) listOf("صح", "خطأ") else listOf("True", "False")
         val out = StringBuilder("<!DOCTYPE html><html lang=\"${if (ar) "ar" else "en"}\" dir=\"${if (ar) "rtl" else "ltr"}\"><head><meta charset=\"utf-8\"><title>${escape(quiz.name)}</title><style>$CSS</style></head><body>")
         out.append(header(settings, quiz, logo))
-        if (mark) out.append("<div class=\"note\"><b>${if (ar) "نموذج الإجابة" else "Answer key"}</b> — ${escape(quiz.name)} (${quiz.code})</div>")
+        if (mark) out.append("<div class=\"note\"><b>${if (ar) "نموذج الإجابة" else "Answer key"}</b> — ${drawn(quiz.name, ar)} (${quiz.code})</div>")
         else {
             out.append("<div class=\"who\"><span>${if (ar) "اسم الطالب:" else "Student's name:"}</span><span style=\"flex:.45\">${if (ar) "الفصل:" else "Class:"}</span></div>")
             out.append("<div class=\"note\">${if (ar) "أجب في ورقة الإجابة بتظليل دائرة واحدة لكل سؤال." else "Answer on the answer sheet: fill one circle per question."}</div>")
@@ -443,10 +446,10 @@ table.head.ar td.min { text-align: center; width: 23% }
         val sections = HashMap<Int, String>(); quiz.sections.forEach { sections[it.from] = it.name }
         paper.questions.forEachIndexed { i, q ->
             val n = i + 1
-            sections[n]?.let { out.append("<h2>${escape(it)}</h2>") }
+            sections[n]?.let { out.append("<h2>${drawn(it, ar)}</h2>") }
             val opts = if (q.kind == Kind.MCQ) q.options else tf
-            val cells = opts.take(4).mapIndexed { j, o -> "<div class=\"opt${if (mark && j == q.answer) " right" else ""}\"><b>${letters[j]})</b>${escape(o)}</div>" }.joinToString("")
-            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">$n.</span> ${escape(q.text)}</div><div class=\"opts${if (q.kind == Kind.TF) " tf" else ""}\">$cells</div></div>")
+            val cells = opts.take(4).mapIndexed { j, o -> "<div class=\"opt${if (mark && j == q.answer) " right" else ""}\"><b>${letters[j]})</b>${drawn(o, ar)}</div>" }.joinToString("")
+            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">$n.</span> ${drawn(q.text, ar)}</div><div class=\"opts${if (q.kind == Kind.TF) " tf" else ""}\">$cells</div></div>")
         }
         out.append("<p style=\"text-align:center;margin-top:5mm;font-weight:600\">${if (ar) "انتهت الأسئلة، بالتوفيق" else "End of the questions. Good luck!"}</p></body></html>")
         return out.toString()
@@ -460,12 +463,12 @@ table.head.ar td.min { text-align: center; width: 23% }
         val ar = quiz.isArabic
         val title = LessonRules.title(l, quiz.language)
         val letters = if (ar) Grading.arabicLetters else Grading.letters
-        fun text(s: String) = escape(s).replace("\n", "<br>")
+        fun text(s: String) = drawn(s, ar).replace("\n", "<br>")
         val out = StringBuilder("<!DOCTYPE html><html lang=\"${if (ar) "ar" else "en"}\" dir=\"${if (ar) "rtl" else "ltr"}\"><head><meta charset=\"utf-8\"><title>${escape(title)}</title><style>$CSS</style></head><body>")
         out.append(header(settings, quiz.copy(name = title, header = quiz.header.copy(title = title)), logo))
         if (teacher) {
             out.append("<div class=\"note\"><b>${if (ar) "نسخة المعلم" else "Teacher's copy"}</b>")
-            if (l.mistake.isNotEmpty()) out.append(" — ${if (ar) "الخطأ المتكرر:" else "Repeated mistake:"} ${escape(l.mistake)}")
+            if (l.mistake.isNotEmpty()) out.append(" — ${if (ar) "الخطأ المتكرر:" else "Repeated mistake:"} ${drawn(l.mistake, ar)}")
             out.append("</div><h2>${if (ar) "نشاط ${LessonRules.MINUTES} دقائق" else "${LessonRules.MINUTES}-minute activity"}</h2><p>${text(l.activity)}</p>")
         } else out.append("<div class=\"who\"><span>${if (ar) "اسم الطالب:" else "Student's name:"}</span></div>")
         out.append("<h2>${if (ar) "التمارين" else "Exercises"}</h2>")
@@ -475,8 +478,8 @@ table.head.ar td.min { text-align: center; width: 23% }
         }
         out.append("<h2>${if (ar) "اختبار المتابعة" else "Follow-up quiz"}</h2>")
         l.quiz.forEachIndexed { i, q ->
-            val cells = q.options.take(4).mapIndexed { j, o -> "<div class=\"opt${if (teacher && j == q.answer) " right" else ""}\"><b>${letters[j]})</b>${escape(o)}</div>" }.joinToString("")
-            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">${i + 1}.</span> ${escape(q.text)}</div><div class=\"opts\">$cells</div></div>")
+            val cells = q.options.take(4).mapIndexed { j, o -> "<div class=\"opt${if (teacher && j == q.answer) " right" else ""}\"><b>${letters[j]})</b>${drawn(o, ar)}</div>" }.joinToString("")
+            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">${i + 1}.</span> ${drawn(q.text, ar)}</div><div class=\"opts\">$cells</div></div>")
         }
         return out.append("</body></html>").toString()
     }

@@ -229,7 +229,7 @@ struct QuizDetailView: View {
                     NavigationLink { SkillsView(quizId: quiz.id, classId: classId) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(r.skill).font(.headline).multilineTextAlignment(.leading)
+                                Text(Formula.shown(r.skill)).font(.headline).multilineTextAlignment(.leading)
                                 Spacer(minLength: 8)
                                 Text("\(r.percent)٪").font(.headline.monospacedDigit())
                             }

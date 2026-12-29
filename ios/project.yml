@@ -49,6 +49,7 @@ targets:
       - path: Gradal/Exam/SkillRules.swift
       - path: Gradal/Exam/InterventionRules.swift
       - path: Gradal/Exam/LessonRules.swift
+      - path: Gradal/Exam/Formula.swift
       - path: OMRCheck
     settings:
       base:

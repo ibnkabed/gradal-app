@@ -230,7 +230,10 @@ class AppUiTest {
             "أي مما يلي يصف عملية البناء الضوئي في النبات وصفًا صحيحًا كما وردت في الدرس الثاني من هذه الوحدة، مع ذكر المواد الداخلة والناتجة؟" to
                 listOf("تصنع النبتة غذاءها من الماء وثاني أكسيد الكربون", "تتنفس النبتة ليلًا فقط", "تمتص الجذور الضوء من التربة", "تتحول البذرة إلى زهرة مباشرة"),
             "ما ناتج ١/٢ + ١/٣؟" to listOf("٥/٦", "٢/٥", "١/٦", "٢/٦"),
-            "ما الغاز الناتج عن البناء الضوئي (O2 أم CO2)؟" to listOf("الأكسجين", "ثاني أكسيد الكربون", "النيتروجين", "الهيدروجين"))
+            "ما الغاز الناتج عن البناء الضوئي (O2 أم CO2)؟" to listOf("الأكسجين", "ثاني أكسيد الكربون", "النيتروجين", "الهيدروجين"),
+            "ما شحنة أيون الأمونيوم NH₄⁺ إذا كانت النقطة (−1, 5) على y = 2x + 7؟" to listOf("(−1, 5)", "SO₄²⁻", "−2", "5 × 2"),
+            "يتفاعل النيتروجين مع الهيدروجين لإنتاج الأمونيا وفق المعادلة الموزونة N₂(g) + 3H₂(g) ⇌ 2NH₃(g) + 92 kJ عند الاتزان، فما أثر الضغط؟" to
+                listOf("يزيد NH₃", "A → B", "12 − 5 × 2", "3/4 + 1/2"))
         else listOf("What is the basic unit of life?" to listOf("The cell", "The tissue", "The organ", "The system"),
             "Which of the following sentences best describes photosynthesis as it was explained in the second lesson of this unit?" to
                 listOf("Plants make food from water, carbon dioxide and light", "Plants breathe only at night", "Roots take light from the soil", "A seed turns into a flower at once"),

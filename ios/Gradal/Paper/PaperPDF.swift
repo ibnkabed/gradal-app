@@ -115,6 +115,9 @@ enum PaperPDF {
         return out
     }
 
+    /// Text of an Arabic paper with its formulas read from the left.
+    static func drawn(_ s: String, _ arabic: Bool) -> String { escape(arabic ? Formula.shown(s) : s) }
+
     /// The school lines on the right, the logo in the middle, the quiz lines on the left (always right to left,
     /// like the answer sheet).
     static func headerHTML(settings: Settings, quiz: Quiz) -> String {
@@ -147,7 +150,7 @@ enum PaperPDF {
             if i == 0 { rows += "<td class=\"logo\" rowspan=\"4\">\(logo)</td>" }
             rows += "<td class=\"min\">\(escape(i < ministry.count ? ministry[i] : ""))</td></tr>"
         }
-        return "<table class=\"head ar\">\(rows)</table><div class=\"title\">\(escape(quiz.name))</div>"
+        return "<table class=\"head ar\">\(rows)</table><div class=\"title\">\(drawn(quiz.name, true))</div>"
     }
 
     static func html(quiz: Quiz, paper: Paper, settings: Settings, mark: Bool) -> String {
@@ -158,7 +161,7 @@ enum PaperPDF {
                    + "<title>\(escape(quiz.name))</title><style>\(css)</style></head><body>")
         out.append(headerHTML(settings: settings, quiz: quiz))
         if mark {
-            out.append("<div class=\"note\"><b>\(T.model)</b> — \(escape(quiz.name)) (\(quiz.code))</div>")
+            out.append("<div class=\"note\"><b>\(T.model)</b> — \(drawn(quiz.name, quiz.isArabic)) (\(quiz.code))</div>")
         } else {
             out.append("<div class=\"who\"><span>\(T.name)</span><span style=\"flex:.45\">\(T.cls)</span></div>")
             out.append("<div class=\"note\">\(T.note)</div>")
@@ -168,15 +171,15 @@ enum PaperPDF {
         for (i, q) in paper.questions.enumerated() {
             let n = i + 1
             if let name = sections[n] {
-                out.append("<h2>\(escape(name))</h2>")
+                out.append("<h2>\(drawn(name, quiz.isArabic))</h2>")
             }
             let opts = q.kind == .mcq ? q.options : T.tf
             let right = q.answer    // tf: 0 = true (صح), 1 = false (خطأ)
             var cells = ""
             for (j, o) in opts.enumerated() where j < T.letters.count {
-                cells += "<div class=\"opt\(mark && j == right ? " right" : "")\"><b>\(T.letters[j]))</b>\(escape(o))</div>"
+                cells += "<div class=\"opt\(mark && j == right ? " right" : "")\"><b>\(T.letters[j]))</b>\(drawn(o, quiz.isArabic))</div>"
             }
-            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">\(n).</span> \(escape(q.text))</div>"
+            out.append("<div class=\"q\"><div class=\"t\"><span class=\"n\">\(n).</span> \(drawn(q.text, quiz.isArabic))</div>"
                        + "<div class=\"opts\(q.kind == .tf ? " tf" : "")\">\(cells)</div></div>")
         }
         out.append("<p style=\"text-align:center;margin-top:5mm;font-weight:600\">\(T.good)</p>")
@@ -194,12 +197,12 @@ extension PaperPDF {
         head.name = LessonRules.title(l, language: quiz.language)
         head.header.title = head.name
         let letters = ar ? Grading.arabicLetters : Grading.letters
-        func text(_ s: String) -> String { escape(s).replacingOccurrences(of: "\n", with: "<br>") }
+        func text(_ s: String) -> String { drawn(s, ar).replacingOccurrences(of: "\n", with: "<br>") }
         var out = "<!DOCTYPE html><html lang=\"\(ar ? "ar" : "en")\" dir=\"\(ar ? "rtl" : "ltr")\"><head><meta charset=\"utf-8\">"
             + "<title>\(escape(head.name))</title><style>\(css)</style></head><body>" + headerHTML(settings: settings, quiz: head)
         if teacher {
             out += "<div class=\"note\"><b>\(ar ? "نسخة المعلم" : "Teacher's copy")</b>"
-            if !l.mistake.isEmpty { out += " — \(ar ? "الخطأ المتكرر:" : "Repeated mistake:") \(escape(l.mistake))" }
+            if !l.mistake.isEmpty { out += " — \(ar ? "الخطأ المتكرر:" : "Repeated mistake:") \(drawn(l.mistake, ar))" }
             out += "</div><h2>\(ar ? "نشاط \(LessonRules.minutes) دقائق" : "\(LessonRules.minutes)-minute activity")</h2><p>\(text(l.activity))</p>"
         } else {
             out += "<div class=\"who\"><span>\(ar ? "اسم الطالب:" : "Student's name:")</span></div>"
@@ -212,9 +215,9 @@ extension PaperPDF {
         out += "<h2>\(ar ? "اختبار المتابعة" : "Follow-up quiz")</h2>"
         for (i, q) in l.quiz.enumerated() {
             let cells = q.options.prefix(4).enumerated().map { j, o in
-                "<div class=\"opt\(teacher && j == q.answer ? " right" : "")\"><b>\(letters[j]))</b>\(escape(o))</div>"
+                "<div class=\"opt\(teacher && j == q.answer ? " right" : "")\"><b>\(letters[j]))</b>\(drawn(o, ar))</div>"
             }.joined()
-            out += "<div class=\"q\"><div class=\"t\"><span class=\"n\">\(i + 1).</span> \(escape(q.text))</div><div class=\"opts\">\(cells)</div></div>"
+            out += "<div class=\"q\"><div class=\"t\"><span class=\"n\">\(i + 1).</span> \(drawn(q.text, ar))</div><div class=\"opts\">\(cells)</div></div>"
         }
         return out + "</body></html>"
     }

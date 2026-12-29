@@ -219,7 +219,7 @@ fun NextLessonScreen(app: AppState, quizId: String, classId: String) {
                 items(part, key = { it.id }) { g ->
                     ElevatedCard(Modifier.fillMaxWidth().clickable { app.open("lesson/$quizId/${classPart(classId)}/${g.id}") }) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(g.mistake.ifEmpty { g.skill }, fontWeight = FontWeight.Bold)
+                            Text(Formula.shown(g.mistake.ifEmpty { g.skill }), fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Footer(studentsWord(g.students.size) + " · " + questionsWord(g.questions))
                                 if (g.early) Text("مؤشر أولي", fontSize = 13.sp, color = Orange)
@@ -280,8 +280,8 @@ fun LessonScreen(app: AppState, quizId: String, classId: String, groupKey: Strin
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Panel {
-                    if (group.skill.isNotEmpty()) { Footer("المهارة"); Text(group.skill, fontWeight = FontWeight.SemiBold) }
-                    if (group.mistake.isNotEmpty()) { Footer("الخطأ المتكرر"); Text(group.mistake, fontWeight = FontWeight.SemiBold) }
+                    if (group.skill.isNotEmpty()) { Footer("المهارة"); Text(Formula.shown(group.skill), fontWeight = FontWeight.SemiBold) }
+                    if (group.mistake.isNotEmpty()) { Footer("الخطأ المتكرر"); Text(Formula.shown(group.mistake), fontWeight = FontWeight.SemiBold) }
                     TextButton({ showNames = !showNames }) { Text("المجموعة: ${studentsWord(group.students.size)}"); Icon(if (showNames) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null) }
                     if (showNames) group.students.forEach { Text(it.name) }
                 }
@@ -309,7 +309,7 @@ fun LessonScreen(app: AppState, quizId: String, classId: String, groupKey: Strin
                         l.exercises.forEachIndexed { i, e ->
                             fun set(x: LessonExercise) { lesson = l.copy(exercises = l.exercises.toMutableList().also { it[i] = x }) }
                             OutlinedTextField(e.text, { set(e.copy(text = it)) }, label = { Text("التمرين ${i + 1}") }, modifier = wide)
-                            OutlinedTextField(e.answer, { set(e.copy(answer = it)) }, label = { Text("الإجابة") }, modifier = wide)
+                            OutlinedTextField(e.answer, { set(e.copy(answer = it)) }, label = { Text("الإجابة") }, textStyle = formulaStyle(e.answer), modifier = wide)
                         }
                     }
                 }
@@ -323,7 +323,7 @@ fun LessonScreen(app: AppState, quizId: String, classId: String, groupKey: Strin
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton({ set(q.copy(answer = k)) }) { Icon(if (q.answer == k) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null, tint = if (q.answer == k) Green else MaterialTheme.colorScheme.onSurfaceVariant) }
                                 Text(letters[minOf(k, 3)] + ")")
-                                OutlinedTextField(o, { v -> set(q.copy(options = q.options.toMutableList().also { it[k] = v })) }, label = { Text("البديل") }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(o, { v -> set(q.copy(options = q.options.toMutableList().also { it[k] = v })) }, label = { Text("البديل") }, textStyle = formulaStyle(o), singleLine = true, modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -333,7 +333,7 @@ fun LessonScreen(app: AppState, quizId: String, classId: String, groupKey: Strin
                         val teacher = copy == "teacher"
                         Segmented(listOf("students" to "ورقة الطلاب", "teacher" to "نسخة المعلم"), copy) { copy = it }
                         TextButton({ keep(); Printing.printHtml(context, store.lessonHtml(l, quiz, teacher), LessonRules.title(l, quiz.language)) }) { Icon(Icons.Filled.Print, null); Spacer(Modifier.width(6.dp)); Text("اطبع أو احفظ PDF") }
-                        TextButton({ keep(); shareText(context, LessonRules.text(l, quiz.language, teacher), "مشاركة النص") }) { Icon(Icons.Filled.Share, null); Spacer(Modifier.width(6.dp)); Text("مشاركة النص") }
+                        TextButton({ keep(); shareText(context, LessonRules.text(l, quiz.language, teacher).let { if (quiz.isArabic) Formula.shown(it) else it }, "مشاركة النص") }) { Icon(Icons.Filled.Share, null); Spacer(Modifier.width(6.dp)); Text("مشاركة النص") }
                         Footer("ورقة الطلاب فيها التمارين والاختبار بلا إجابات، ونسخة المعلم تضيف النشاط والإجابات.")
                     }
                 }

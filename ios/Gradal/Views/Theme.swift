@@ -234,6 +234,17 @@ struct WayRow: View {
 }
 
 /// A text field on a card.
+/// A field that may hold a formula alone: written and read from the left, kept at the right edge.
+struct FormulaField: ViewModifier {
+    let text: String
+
+    func body(content: Content) -> some View {
+        content
+            .multilineTextAlignment(Formula.alone(text) ? .trailing : .leading)
+            .environment(\.layoutDirection, Formula.alone(text) ? .leftToRight : .rightToLeft)
+    }
+}
+
 struct CardField: ViewModifier {
     func body(content: Content) -> some View {
         content

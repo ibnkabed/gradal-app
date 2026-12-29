@@ -581,7 +581,7 @@ func examSelfTest() -> [String] {
 }
 
 if args.count >= 2 && args[1] == "--exam-selftest" {
-    let failures = examSelfTest()
+    let failures = examSelfTest() + formulaSelfTest()
     for f in failures { print("FAIL: \(f)") }
     print(failures.isEmpty ? "exam self-test: ok" : "exam self-test: \(failures.count) failure(s)")
     exit(failures.isEmpty ? 0 : 1)

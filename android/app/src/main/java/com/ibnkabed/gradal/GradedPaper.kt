@@ -55,9 +55,12 @@ object GradedPaperPDF {
             .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE).setIncludePad(false)
         if (Build.VERSION.SDK_INT >= 28) b.setUseLineSpacingFromFallbacks(false)
         val layout = b.build()
+        // broken on the text itself, so the bubbles stay where they are; then each line with its formulas read from the left
+        if (rtl) return Block(Formula.rows(text, (0 until layout.lineCount).map { n ->
+            val from = layout.getLineStart(n); from to from + text.substring(from, layout.getLineEnd(n)).trimEnd().length
+        }), mm, bold, true)
         // the mark gives each line the paper's own direction, whatever its first word is
-        val mark = if (rtl) "\u200F" else "\u200E"
-        return Block((0 until layout.lineCount).map { mark + text.substring(layout.getLineStart(it), layout.getLineEnd(it)).trimEnd() }, mm, bold, rtl)
+        return Block((0 until layout.lineCount).map { "\u200E" + text.substring(layout.getLineStart(it), layout.getLineEnd(it)).trimEnd() }, mm, bold, false)
     }
 
     /** The block with its leading edge at x (its right edge on a right-to-left paper) and its top at y. */

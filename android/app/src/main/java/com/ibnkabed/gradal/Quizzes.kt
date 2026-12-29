@@ -198,7 +198,7 @@ fun QuizDetailScreen(app: AppState, quizId: String) {
                                 val wide = InterventionRules.classWide(r, store.settings.classShare)
                                 if (i > 0) CardLine()
                                 Column(Modifier.fillMaxWidth().clickable { app.open("skills/${quiz.id}/${classPart(classId)}") }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row { Text(r.skill, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp); Text("${r.percent}٪", fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+                                    Row { Text(Formula.shown(r.skill), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp); Text("${r.percent}٪", fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
                                     Footer((if (wide) "ضعف عام في الفصل، " + studentsWord(r.below.size) else if (r.below.isEmpty()) "متقنة" else "متابعة فردية، " + studentsWord(r.below.size)) + if (r.early) "، مؤشر أولي" else "")
                                     ShareBar(r.percent / 100f, if (wide) palette.red else if (r.below.isEmpty()) palette.green else palette.amber, Modifier.padding(top = 4.dp))
                                 }
@@ -532,7 +532,7 @@ fun PaperReviewScreen(app: AppState, paperId: String) {
                             IconButton({ update(qi, q.copy(answer = k)) }) { Icon(if (q.answer == k) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null, tint = if (q.answer == k) Green else MaterialTheme.colorScheme.onSurfaceVariant) }
                             Text(letters[k] + ")")
                             OutlinedTextField(q.options.getOrElse(k) { "" }, { v -> update(qi, q.copy(options = (0 until 4).map { j -> if (j == k) v else q.options.getOrElse(j) { "" } })) },
-                                label = { Text("البديل") }, singleLine = true, modifier = Modifier.weight(1f))
+                                label = { Text("البديل") }, textStyle = formulaStyle(q.options.getOrElse(k) { "" }), singleLine = true, modifier = Modifier.weight(1f))
                         }
                             if (q.answer != k) OutlinedTextField(q.reasons.getOrElse(k) { "" }, { v -> update(qi, q.copy(reasons = (0 until 4).map { j -> if (j == k) v else q.reasons.getOrElse(j) { "" } })) },
                                 label = { Text("لماذا قد يختاره الطالب؟ (اختياري)", fontSize = 12.sp) }, textStyle = LocalTextStyle.current.copy(fontSize = 13.sp), modifier = Modifier.fillMaxWidth().padding(start = 48.dp))
