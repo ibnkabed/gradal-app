@@ -10,7 +10,7 @@ object Formula {
     private val lead = Regex("""^(?:[ =<>≤≥≠+×÷*·^/→⇌]|[\-−]\s)+""")
     private val trail = Regex("""[ =<>≤≥≠+\-−*×÷·^/→⇌]+$""")
     /** Arabic words alone need no mark */
-    private val words = Regex("""^[\u0621-\u064a][\u0621-\u0652\u0670-\u06d3 ،؛؟.:!«»-]+$""")
+    private val words = Regex("""^[\u0621-\u064a][\u0621-\u06d3 ،؛؟.:!«»-]+$""")
     private val word = Regex("[A-Za-z0-9½⅓⅔¼¾⅕-⅞²³¹⁰⁴-⁹]")
     private val latin = Regex("[A-Za-z]")
     private val relation = Regex("[=<>≤≥≠]")
