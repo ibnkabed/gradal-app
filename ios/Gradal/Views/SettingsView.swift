@@ -36,6 +36,8 @@ struct SettingsView: View {
                     CardLine()
                     row(.backup, "النسخ الاحتياطي", "بياناتك في هذا الجوال وحده") { Forward() }
                     CardLine()
+                    Button { UIApplication.shared.open(Support.url) } label: { CardRow(title: "الدعم الفني", note: "بلّغ عن مشكلة أو اسأل سؤالًا") { Forward() } }
+                    CardLine()
                     row(.about, "عن التطبيق", "الإصدار \(appVersion)") { Forward() }
                 }
             }

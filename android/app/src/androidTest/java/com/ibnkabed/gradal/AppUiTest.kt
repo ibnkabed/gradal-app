@@ -487,7 +487,8 @@ class AppUiTest {
     }
 
     @Test fun test4_Settings() {
-        tap("الإعدادات"); waitFor("عن التطبيق"); shot("14-settings")
+        tap("الإعدادات"); waitFor("عن التطبيق"); waitFor("الدعم الفني"); shot("14-settings")
+        assertTrue(Support.url, Support.url.startsWith("https://ibnkabed-support.pages.dev/?app=gradal&v=${BuildConfig.VERSION_NAME}&os=android&lang=ar"))
         tap("الذكاء الاصطناعي"); waitFor("Google Gemini"); shot("14b-settings-ai"); main { app.back() }
         tap("رأس الورقة"); shot("14c-settings-header"); main { app.back() }
         tap("النسخ الاحتياطي"); shot("14d-settings-backup"); main { app.back() }

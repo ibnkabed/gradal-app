@@ -189,6 +189,7 @@ private val settingsPages = mapOf("ai" to "الذكاء الاصطناعي", "he
 /** A short list; each part opens on its own page. */
 @Composable
 fun SettingsScreen(app: AppState) {
+    val context = LocalContext.current
     val linked = AIProviders.all.filter { p -> app.ai.linked.any { it.id == p.id } }
     Column(Modifier.fillMaxSize()) {
         Title("الإعدادات")
@@ -200,6 +201,8 @@ fun SettingsScreen(app: AppState) {
             CardRow("رأس الورقة", "المدرسة والمعلم والشعار", onClick = { app.open("settings/header") }) { Forward() }
             CardLine()
             CardRow("النسخ الاحتياطي", "بياناتك في هذا الجوال وحده", onClick = { app.open("settings/backup") }) { Forward() }
+            CardLine()
+            CardRow("الدعم الفني", "بلّغ عن مشكلة أو اسأل سؤالًا", onClick = { Support.open(context) }) { Forward() }
             CardLine()
             CardRow("عن التطبيق", "الإصدار ${BuildConfig.VERSION_NAME}", onClick = { app.open("settings/about") }) { Forward() }
         }
