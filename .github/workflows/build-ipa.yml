@@ -1,12 +1,9 @@
 # Gradal iPhone app: checks the Swift sheet reader on synthetic photos, then builds an unsigned
-# IPA, installed with Downloadal. A pushed tag v* also attaches the IPA to a GitHub Release.
+# IPA, installed with Downloadal. Started by hand; the built files are attached when the Release is made.
 name: Build Gradal IPA
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
@@ -160,33 +157,3 @@ jobs:
             artifact/Gradal-unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 14
-
-  release:
-    name: Attach the IPA to the release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build-unsigned-ipa
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Check the tag against the versions and the last Release
-        run: python3 ci/version_guard.py release "${{ github.ref_name }}"
-
-      - name: Download IPA artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: Gradal-unsigned-IPA
-          path: artifact
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          overwrite_files: false      # a published file is never replaced
-          files: |
-            artifact/Gradal-unsigned.ipa
-            artifact/Gradal-unsigned.ipa.sha256
